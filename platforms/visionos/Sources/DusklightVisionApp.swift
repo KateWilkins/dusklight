@@ -67,6 +67,8 @@ struct DusklightVisionApp: App {
 
 struct PlayWindow: View {
     @Bindable var model: PlayerModel
+    @Environment(\.physicalMetrics) private var metrics
+    @State private var shaper = WindowShaper()
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @State private var immersiveOpen = false
@@ -75,8 +77,24 @@ struct PlayWindow: View {
         ProcessInfo.processInfo.arguments.contains("-UITesting")
     }
 
+    /// Overlays stand just in front of the picture, which is 1 mm in front of the glass.
+    private var overlayZ: CGFloat {
+        CGFloat(metrics.convert(0.001, from: .meters)) + PlayLayout.overlayStandoff
+    }
+
+    /// Flat screen: pull the ornament back by the distance visionOS floats it forward.
+    /// Curved: the left edge comes forward, so the pull-back shrinks as the curve grows.
+    private var trayZ: CGFloat {
+        guard model.curved else { return -PlayLayout.trayStandoff }
+        let dz = CurvedScreenGeometry.trayFollow(width: 1280, curveAmount: CGFloat(model.curveAmount)).dz
+        let t = min(max(dz / PlayLayout.sceneDepth, 0), 1)
+        return dz - PlayLayout.trayStandoff * (1 - t)
+    }
+
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        // Back-aligned in depth: the glass is the back face, and the picture, the FPS
+        // badge and the status items all sit just in front of it (see PlayLayout).
+        SpatialContainer(alignment: .back) {
             StereoScreenView(model: model)
 
             if model.showFps {
@@ -87,6 +105,9 @@ struct PlayWindow: View {
                     .background(.ultraThinMaterial, in: Capsule())
                     .padding(16)
                     .accessibilityIdentifier("hud.fps")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(depth: PlayLayout.sceneDepth, alignment: .back)
+                    .offset(z: overlayZ)
             }
 
             // Deterministic state readout + in-window controls for simulator XCUITests
@@ -101,15 +122,21 @@ struct PlayWindow: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .frame(depth: PlayLayout.sceneDepth, alignment: .back)
+                .offset(z: overlayZ)
             }
         }
+        .frame(depth: PlayLayout.sceneDepth, alignment: .back)
+        .background(WindowSceneReader { scene in shaper.attach(scene) })
         .ornament(
             visibility: .visible,
             attachmentAnchor: .scene(.leading),
             contentAlignment: .trailing
         ) {
             ModeOrnament(model: model)
-                .padding(.trailing, 18)
+                .padding(.trailing, PlayLayout.trayGap)
+                // visionOS floats an ornament in front of its anchor; pull it back onto the glass plane.
+                .offset(z: trayZ)
         }
         .sheet(isPresented: $model.settingsPresented) {
             SettingsView(model: model)

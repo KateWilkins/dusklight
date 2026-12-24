@@ -28,6 +28,8 @@ targets:
       - path: ../../res
         type: folder
         buildPhase: resources
+      - path: Assets.xcassets
+        buildPhase: resources
     info:
       path: Config/Info.plist
     settings:

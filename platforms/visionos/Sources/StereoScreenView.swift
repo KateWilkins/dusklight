@@ -15,13 +15,30 @@ struct StereoScreenView: View {
         ProcessInfo.processInfo.arguments.contains("-UITesting")
     }
 
+    /// Depth of the overlays in front of the glass: just in front of the picture,
+    /// and in front of the curved edges when the screen is curved.
+    private var overlayZ: CGFloat {
+        let glassLift = CGFloat(metrics.convert(Double(DusklightStereoScreenEntity.glassLift), from: .meters))
+        var z = glassLift + PlayLayout.overlayStandoff
+        if model.curved {
+            // Curved edges come forward by the sagitta; keep the status in front of them.
+            let sag = CurvedScreenGeometry.sagitta(width: 1280, curveAmount: CGFloat(model.curveAmount))
+            z += sag
+        }
+        return min(z, PlayLayout.sceneDepth)
+    }
+
     var body: some View {
-        ZStack(alignment: .bottom) {
+        // Back-aligned in depth so the status items measure z from the glass, like the picture.
+        SpatialContainer(alignment: .back) {
             if let nativeGuest = model.guest as? NativeDusklightGuest, !isUITesting {
                 GeometryReader3D { proxy in
                     let widthM = max(Float(metrics.convert(proxy.size.width, to: .meters)), 0.3)
                     let heightM = max(Float(metrics.convert(proxy.size.height, to: .meters)), 0.2)
                     let curve = model.curved ? Float(model.curveAmount) : 0.0
+                    // Fixed depth: the content origin is the centre of this frame, so the
+                    // window glass (the back face) is at z = -depth/2.
+                    let depthM = Float(metrics.convert(PlayLayout.sceneDepth, to: .meters))
 
                     RealityView { content in
                         content.add(screen.root)
@@ -32,9 +49,12 @@ struct StereoScreenView: View {
                             }
                         }
                     } update: { _ in
+                        // Put the picture on the glass, 1 mm in front so it does not z-fight.
+                        screen.root.position = SIMD3<Float>(0, 0, -depthM / 2 + DusklightStereoScreenEntity.glassLift)
                         screen.updateGeometry(width: widthM, height: heightM, curveAmount: curve)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
+                    .frame(depth: PlayLayout.sceneDepth)
                 }
             } else {
                 // Lightweight deterministic fallback for -UITesting or MockDusklightGuest
@@ -103,7 +123,11 @@ struct StereoScreenView: View {
                 }
             }
             .padding(.bottom, 18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .frame(depth: PlayLayout.sceneDepth, alignment: .back)
+            .offset(z: overlayZ)
         }
+        .frame(depth: PlayLayout.sceneDepth, alignment: .back)
     }
 }
 
@@ -125,6 +149,9 @@ private final class DusklightStereoScreenEntity {
     private var lastWidth: Float = 0
     private var lastHeight: Float = 0
     private var lastCurve: Float = -1
+
+    /// How far the flat picture stands in front of the window glass, in metres.
+    static let glassLift: Float = 0.001
 
     init() {
         root.addChild(picture)
