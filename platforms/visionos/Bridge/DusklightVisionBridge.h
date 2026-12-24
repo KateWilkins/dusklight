@@ -49,7 +49,12 @@ void* dusk_vision_bridge_get_eye_texture(DuskVisionBridgeRef bridge, int32_t eye
 uint32_t dusk_vision_bridge_get_width(DuskVisionBridgeRef bridge);
 uint32_t dusk_vision_bridge_get_height(DuskVisionBridgeRef bridge);
 uint64_t dusk_vision_bridge_get_frame_index(DuskVisionBridgeRef bridge);
+// New finished engine frame pairs per second (native engine), not display refreshes.
 double dusk_vision_bridge_get_fps(DuskVisionBridgeRef bridge);
+
+// Encode a GPU-side wait on commandBuffer (id<MTLCommandBuffer>) until the latest blit
+// into the eye textures has finished. Does not block the calling thread.
+void dusk_vision_bridge_encode_consumer_wait(DuskVisionBridgeRef bridge, void* mtlCommandBuffer);
 
 // Save current rendered frame as PNG (mono or side-by-side stereo).
 bool dusk_vision_bridge_save_screenshot(DuskVisionBridgeRef bridge, const char* filePath, bool spatialSideBySide);

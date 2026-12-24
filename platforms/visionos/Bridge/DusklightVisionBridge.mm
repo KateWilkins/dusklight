@@ -1,4 +1,4 @@
-#import "DusklightVisionBridge.h"
+#include "DusklightVisionBridge.h"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -13,6 +13,9 @@ void aurora_vision_configure_offscreen(void* leftIOSurface, void* rightIOSurface
                                        AuroraVisionFrameCallback onFrameReady, void* userData);
 void aurora_vision_set_active_eye(int eye);
 void aurora_vision_set_paused(bool paused);
+void aurora_vision_set_slot_surfaces(int slot, void* leftIOSurface, void* rightIOSurface);
+void aurora_vision_sync_render_worker(void);
+bool aurora_vision_get_completion_fence(void** outSharedEvent, uint64_t* outValue);
 
 void dusk_vision_stereo_set_mode(int32_t mode);
 int32_t dusk_vision_stereo_get_mode(void);
@@ -34,6 +37,8 @@ void dusklight_vision_request_stop(void);
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <condition_variable>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -327,6 +332,8 @@ static std::vector<HudVertexCPU> buildHudGeometry() {
 
 } // namespace
 
+static DuskVisionBridge* g_activeBridge = nullptr;
+
 struct DuskVisionBridge {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
@@ -345,8 +352,29 @@ struct DuskVisionBridge {
     id<MTLTexture> eyeColor[2] = {nil, nil};
     id<MTLTexture> eyeDepth[2] = {nil, nil};
     id<MTLRenderPipelineState> auroraBlitPipeline = nil;
-    IOSurfaceRef auroraSurface[2] = {nullptr, nullptr};
-    id<MTLTexture> auroraEyeTex[2] = {nil, nil};
+    static constexpr int kSlots = 3;
+    IOSurfaceRef auroraSurface[kSlots][2] = {};
+    id<MTLTexture> auroraEyeTex[kSlots][2] = {};
+    // Slot ownership. A slot is free when it is not being written by the engine,
+    // not the latest published pair, and not being read by a display command buffer.
+    std::mutex slotMutex;
+    std::condition_variable slotCv;
+    bool slotWriting[kSlots] = {};
+    int slotReaders[kSlots] = {};
+    int latestSlot = -1;
+    uint64_t latestPairIndex = 0;
+    bool latestStereo = false;
+    id<MTLSharedEvent> latestFenceEvent = nil;
+    uint64_t latestFenceValue = 0;
+    // Signalled by the bridge queue after each blit into eyeColor, so consumers on other
+    // queues can wait on the GPU timeline instead of blocking the CPU.
+    id<MTLSharedEvent> blitDoneEvent = nil;
+    uint64_t blitDoneValue = 0;
+    uint64_t blitCompletedValue = 0;
+    // Engine pair rate (new finished left/right pairs per second).
+    std::atomic<double> engineFps{0.0};
+    double pairRateWindowStart = 0.0;
+    uint64_t pairRateWindowCount = 0;
     std::atomic<bool> nativeEngineStarted{false};
     std::atomic<uint64_t> nativeFrameCount{0};
     std::atomic<uint64_t> nativeEyeFrameCount[2] = {{0}, {0}};
@@ -375,6 +403,7 @@ struct DuskVisionBridge {
     bool setupMetal() {
         queue = [device newCommandQueue];
         if (!queue) return false;
+        blitDoneEvent = [device newSharedEvent];
 
         NSError* err = nil;
         id<MTLLibrary> lib = [device newLibraryWithSource:kSceneShaderSource options:nil error:&err];
@@ -495,16 +524,18 @@ struct DuskVisionBridge {
                 (id)kIOSurfaceAllocSize: @(bpr * height),
                 (id)kIOSurfacePixelFormat: @(kCVPixelFormatType_32BGRA),
             };
-            auroraSurface[i] = IOSurfaceCreate((__bridge CFDictionaryRef)surfProps);
-            if (!auroraSurface[i]) {
+          for (int slot = 0; slot < kSlots; ++slot) {
+            auroraSurface[slot][i] = IOSurfaceCreate((__bridge CFDictionaryRef)surfProps);
+            if (!auroraSurface[slot][i]) {
                 NSLog(@"[DusklightVisionBridge] Failed to create IOSurface %d", i);
                 return false;
             }
-            auroraEyeTex[i] = [device newTextureWithDescriptor:auroraDesc iosurface:auroraSurface[i] plane:0];
-            if (!auroraEyeTex[i]) {
+            auroraEyeTex[slot][i] = [device newTextureWithDescriptor:auroraDesc iosurface:auroraSurface[slot][i] plane:0];
+            if (!auroraEyeTex[slot][i]) {
                 NSLog(@"[DusklightVisionBridge] Failed to create IOSurface MTLTexture %d", i);
                 return false;
             }
+          }
         }
         return true;
     }
@@ -558,8 +589,8 @@ struct DuskVisionBridge {
         [enc endEncoding];
     }
 
-    void blitAuroraToEye(id<MTLCommandBuffer> cmdBuf, int srcEye, int dstEye) {
-        if (!auroraBlitPipeline || !auroraEyeTex[srcEye] || !eyeColor[dstEye]) return;
+    void blitAuroraToEye(id<MTLCommandBuffer> cmdBuf, int slot, int srcEye, int dstEye) {
+        if (!auroraBlitPipeline || slot < 0 || !auroraEyeTex[slot][srcEye] || !eyeColor[dstEye]) return;
         MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
         rpd.colorAttachments[0].texture = eyeColor[dstEye];
         rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -567,7 +598,7 @@ struct DuskVisionBridge {
         id<MTLRenderCommandEncoder> enc = [cmdBuf renderCommandEncoderWithDescriptor:rpd];
         if (!enc) return;
         [enc setRenderPipelineState:auroraBlitPipeline];
-        [enc setFragmentTexture:auroraEyeTex[srcEye] atIndex:0];
+        [enc setFragmentTexture:auroraEyeTex[slot][srcEye] atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [enc endEncoding];
     }
@@ -578,10 +609,12 @@ struct DuskVisionBridge {
             dusklight_vision_request_stop();
         }
 #endif
-        for (int i = 0; i < 2; ++i) {
-            if (auroraSurface[i]) {
-                CFRelease(auroraSurface[i]);
-                auroraSurface[i] = nullptr;
+        for (int slot = 0; slot < kSlots; ++slot) {
+            for (int i = 0; i < 2; ++i) {
+                if (auroraSurface[slot][i]) {
+                    CFRelease(auroraSurface[slot][i]);
+                    auroraSurface[slot][i] = nullptr;
+                }
             }
         }
     }
@@ -597,6 +630,7 @@ DuskVisionBridgeRef dusk_vision_bridge_create(void* mtlDevice, uint32_t width, u
     if (!dev) return nullptr;
 
     auto* b = new DuskVisionBridge();
+    g_activeBridge = b;
     b->device = dev;
     b->width = std::max<uint32_t>(width, 64);
     b->height = std::max<uint32_t>(height, 64);
@@ -608,7 +642,17 @@ DuskVisionBridgeRef dusk_vision_bridge_create(void* mtlDevice, uint32_t width, u
 }
 
 void dusk_vision_bridge_destroy(DuskVisionBridgeRef bridge) {
+    if (g_activeBridge == bridge) g_activeBridge = nullptr;
     delete bridge;
+}
+
+void dusk_vision_bridge_encode_consumer_wait(DuskVisionBridgeRef bridge, void* mtlCommandBuffer) {
+    if (!bridge || !mtlCommandBuffer || !bridge->blitDoneEvent) return;
+    if (!bridge->nativeEngineStarted.load(std::memory_order_acquire)) return;
+    id<MTLCommandBuffer> cmdBuf = (__bridge id<MTLCommandBuffer>)mtlCommandBuffer;
+    const uint64_t v = bridge->blitDoneValue;
+    if (v == 0) return;
+    [cmdBuf encodeWaitForEvent:bridge->blitDoneEvent value:v];
 }
 
 void dusk_vision_bridge_set_render_mode(DuskVisionBridgeRef bridge, int32_t mode) {
@@ -658,7 +702,8 @@ static void onAuroraVisionFrameReady(int eye, uint64_t frameIndex, void* userDat
     if (!bridge) return;
     const int idx = (eye == 1) ? 1 : 0;
     bridge->nativeEyeFrameCount[idx].fetch_add(1, std::memory_order_release);
-    bridge->nativeFrameCount.store(frameIndex, std::memory_order_release);
+    // nativeFrameCount (finished pairs) is updated by dusk_vision_bridge_publish_pair.
+    (void)frameIndex;
 }
 
 static void* duskNativeEngineThreadMain(void* arg) {
@@ -685,9 +730,12 @@ void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* pa
         if ([[NSFileManager defaultManager] fileExistsAtPath:nsPath]) {
             bool expected = false;
             if (bridge->nativeEngineStarted.compare_exchange_strong(expected, true)) {
+                for (int slot = 1; slot < DuskVisionBridge::kSlots; ++slot) {
+                    aurora_vision_set_slot_surfaces(slot, bridge->auroraSurface[slot][0], bridge->auroraSurface[slot][1]);
+                }
                 aurora_vision_configure_offscreen(
-                    bridge->auroraSurface[0],
-                    bridge->auroraSurface[1],
+                    bridge->auroraSurface[0][0],
+                    bridge->auroraSurface[0][1],
                     bridge->width,
                     bridge->height,
                     &onAuroraVisionFrameReady,
@@ -771,15 +819,77 @@ void dusk_vision_bridge_clear_portal_eye_matrices(DuskVisionBridgeRef bridge) {
 #endif
 }
 
+
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+extern "C" int dusk_vision_bridge_acquire_write_slot(void) {
+    DuskVisionBridge* b = g_activeBridge;
+    if (!b) return 0;
+    std::unique_lock lock(b->slotMutex);
+    auto isFree = [&](int i) {
+        return !b->slotWriting[i] && b->slotReaders[i] == 0 && i != b->latestSlot;
+    };
+    auto findFree = [&]() -> int {
+        for (int i = 0; i < DuskVisionBridge::kSlots; ++i) {
+            if (isFree(i)) return i;
+        }
+        return -1;
+    };
+    int slot = findFree();
+    if (slot < 0) {
+        b->slotCv.wait_for(lock, std::chrono::milliseconds(100), [&] { return findFree() >= 0; });
+        slot = findFree();
+    }
+    if (slot >= 0) b->slotWriting[slot] = true;
+    return slot;
+}
+
+extern "C" void dusk_vision_bridge_publish_pair(int slot, int stereo) {
+    DuskVisionBridge* b = g_activeBridge;
+    if (!b || slot < 0 || slot >= DuskVisionBridge::kSlots) return;
+    // Make sure Dawn's render worker has executed the presents (and EndAccess, which
+    // records the completion fence) before reading the fence.
+    aurora_vision_sync_render_worker();
+    void* ev = nullptr;
+    uint64_t val = 0;
+    aurora_vision_get_completion_fence(&ev, &val);
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    {
+        std::unique_lock lock(b->slotMutex);
+        b->slotWriting[slot] = false;
+        if (stereo < 0) {
+            // Frame skipped: free the slot without publishing.
+            lock.unlock();
+            b->slotCv.notify_all();
+            return;
+        }
+        b->latestSlot = slot;
+        b->latestStereo = stereo != 0;
+        b->latestPairIndex++;
+        b->latestFenceEvent = ev ? (__bridge id<MTLSharedEvent>)ev : nil;
+        b->latestFenceValue = val;
+        b->nativeFrameCount.store(b->latestPairIndex, std::memory_order_release);
+        if (b->pairRateWindowStart == 0.0) {
+            b->pairRateWindowStart = now;
+            b->pairRateWindowCount = 0;
+        } else {
+            b->pairRateWindowCount++;
+            const double elapsed = now - b->pairRateWindowStart;
+            if (elapsed >= 0.5) {
+                b->engineFps.store((double)b->pairRateWindowCount / elapsed, std::memory_order_release);
+                b->pairRateWindowStart = now;
+                b->pairRateWindowCount = 0;
+            }
+        }
+    }
+    b->slotCv.notify_all();
+}
+#endif
+
 bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeconds) {
     if (!bridge || !bridge->queue) return false;
 
     double dt = (bridge->lastTime > 0.0) ? (timeSeconds - bridge->lastTime) : (1.0 / 60.0);
     bridge->lastTime = timeSeconds;
-    if (dt > 0.001 && dt < 0.5) {
-        double instFps = 1.0 / dt;
-        bridge->fps.store(bridge->fps.load() * 0.9 + instFps * 0.1, std::memory_order_release);
-    }
     if (!bridge->paused.load(std::memory_order_acquire)) {
         bridge->animTime += std::clamp(dt, 0.0, 0.1);
     }
@@ -791,14 +901,51 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
         const int32_t mode = bridge->renderMode.load(std::memory_order_acquire);
         if (bridge->nativeEngineStarted.load(std::memory_order_acquire) &&
             bridge->nativeFrameCount.load(std::memory_order_acquire) > 0) {
-            bridge->blitAuroraToEye(cmdBuf, 0, 0);
-            const bool stereoHasRight = (mode != DUSK_VISION_MODE_2D) &&
-                                        (bridge->nativeEyeFrameCount[1].load(std::memory_order_acquire) > 0);
-            bridge->blitAuroraToEye(cmdBuf, stereoHasRight ? 1 : 0, 1);
+            int slot;
+            bool pairStereo;
+            {
+                std::scoped_lock lock(bridge->slotMutex);
+                slot = bridge->latestSlot;
+                pairStereo = bridge->latestStereo;
+            }
+            if (slot < 0) return false;
+            id<MTLSharedEvent> fenceEvent = nil;
+            uint64_t fenceValue = 0;
+            uint64_t pairIndex = 0;
+            {
+                std::scoped_lock lock(bridge->slotMutex);
+                bridge->slotReaders[slot]++;
+                fenceEvent = bridge->latestFenceEvent;
+                fenceValue = bridge->latestFenceValue;
+                pairIndex = bridge->latestPairIndex;
+            }
+            if (fenceEvent) {
+                // GPU wait: do not read the slot until Dawn has finished writing this pair.
+                [cmdBuf encodeWaitForEvent:fenceEvent value:fenceValue];
+            }
+            (void)pairIndex;
+            bridge->blitAuroraToEye(cmdBuf, slot, 0, 0);
+            const bool stereoHasRight = (mode != DUSK_VISION_MODE_2D) && pairStereo;
+            bridge->blitAuroraToEye(cmdBuf, slot, stereoHasRight ? 1 : 0, 1);
+            const uint64_t signalValue = ++bridge->blitDoneValue;
+            if (bridge->blitDoneEvent) {
+                [cmdBuf encodeSignalEvent:bridge->blitDoneEvent value:signalValue];
+            }
+            {
+                DuskVisionBridge* b = bridge;
+                const int heldSlot = slot;
+                [cmdBuf addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull) {
+                    std::scoped_lock lock(b->slotMutex);
+                    b->slotReaders[heldSlot]--;
+                    if (signalValue > b->blitCompletedValue) b->blitCompletedValue = signalValue;
+                    b->slotCv.notify_all();
+                }];
+            }
             [cmdBuf commit];
-            [cmdBuf waitUntilCompleted];
+            // No waitUntilCompleted on the display path. The blit signals blitDoneEvent, and
+            // consumers on their own queues encode a GPU wait on it before sampling eyeColor.
             uint64_t fidx = bridge->frameIndex.fetch_add(1, std::memory_order_release) + 1;
-            if (stereoHasRight && (fidx == 360 || fidx == 750 || fidx == 1100)) {
+            if (false && stereoHasRight && (fidx == 360 || fidx == 750 || fidx == 1100)) {
                 float l1 = dusk_vision_bridge_compare_eyes_l1(bridge);
                 NSLog(@"[DusklightVisionBridge] Live Twilight Princess stereo proof frame=%llu L1=%.6f leftFrames=%llu rightFrames=%llu",
                       (unsigned long long)fidx, l1,
@@ -872,7 +1019,6 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
         }
 
         [cmdBuf commit];
-        [cmdBuf waitUntilCompleted];
     }
 
     bridge->frameIndex.fetch_add(1, std::memory_order_release);
@@ -897,7 +1043,12 @@ uint64_t dusk_vision_bridge_get_frame_index(DuskVisionBridgeRef bridge) {
 }
 
 double dusk_vision_bridge_get_fps(DuskVisionBridgeRef bridge) {
-    return bridge ? bridge->fps.load(std::memory_order_acquire) : 0.0;
+    if (!bridge) return 0.0;
+    if (bridge->nativeEngineStarted.load(std::memory_order_acquire)) {
+        // New finished engine frame pairs per second, not display refresh ticks.
+        return bridge->engineFps.load(std::memory_order_acquire);
+    }
+    return bridge->fps.load(std::memory_order_acquire);
 }
 
 float dusk_vision_bridge_compare_eyes_l1(DuskVisionBridgeRef bridge) {

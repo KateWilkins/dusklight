@@ -572,6 +572,7 @@
         "relwithdebinfo"
       ],
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_TOOLCHAIN_FILE": "ios.toolchain.cmake",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install",
         "PLATFORM": "SIMULATOR_VISIONOS",
@@ -659,6 +660,7 @@
         "relwithdebinfo"
       ],
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_TOOLCHAIN_FILE": "ios.toolchain.cmake",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install",
         "PLATFORM": "VISIONOS",

@@ -14,6 +14,7 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
 
     public let device: MTLDevice?
     private let bridge: DuskVisionBridgeRef?
+    public var bridgeHandle: DuskVisionBridgeRef? { bridge }
     private let documentsURL: URL
 
     public init(width: UInt32 = 1280, height: UInt32 = 720, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {

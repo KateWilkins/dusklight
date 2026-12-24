@@ -1,8 +1,8 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index 56c7aae..0eb210d 100644
+index 56c7aae..f0ef157 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -143,6 +143,12 @@ AuroraBackend aurora_get_backend();
+@@ -143,6 +143,22 @@ AuroraBackend aurora_get_backend();
  const AuroraBackend* aurora_get_available_backends(size_t* count);
  float aurora_get_timescale();
  
@@ -11,12 +11,22 @@ index 56c7aae..0eb210d 100644
 +                                       AuroraVisionFrameCallback onFrameReady, void* userData);
 +void aurora_vision_set_active_eye(int eye);
 +void aurora_vision_set_paused(bool paused);
++// Register IOSurface pair for buffer slot (1 or 2) before the engine starts. Slot 0 is the
++// pair passed to aurora_vision_configure_offscreen.
++void aurora_vision_set_slot_surfaces(int slot, void* leftIOSurface, void* rightIOSurface);
++// Select which slot the next eye presents render into.
++void aurora_vision_set_write_slot(int slot);
++// MTLSharedEvent (unretained) and value that Dawn signals when the last vision present
++// finished on the GPU. Returns false if no fence is available yet.
++bool aurora_vision_get_completion_fence(void** outSharedEvent, uint64_t* outValue);
++// Block until Aurora's render worker has executed all queued presents.
++void aurora_vision_sync_render_worker(void);
 +
  #ifdef __cplusplus
  }
  #endif
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 9430842..345027d 100644
+index 9430842..8fdffe1 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
 @@ -244,7 +244,7 @@ bool begin_frame() noexcept {
@@ -63,7 +73,7 @@ index 9430842..345027d 100644
        ZoneScopedN("Present");
        wgpu::ConvertibleStatus status = wgpu::Status::Error;
        {
-@@ -476,3 +493,20 @@ void aurora_set_resampler(AuroraSampler sampler) {
+@@ -476,3 +493,33 @@ void aurora_set_resampler(AuroraSampler sampler) {
  }
  void aurora_set_timescale(float scale) { aurora::time::set_scale(scale); }
  float aurora_get_timescale() { return aurora::time::scale(); }
@@ -84,6 +94,19 @@ index 9430842..345027d 100644
 +void aurora_vision_set_active_eye(int eye) { aurora::window::set_vision_active_eye(eye); }
 +
 +void aurora_vision_set_paused(bool paused) { aurora::window::set_vision_paused(paused); }
++
++void aurora_vision_set_slot_surfaces(int slot, void* leftIOSurface, void* rightIOSurface) {
++  aurora::webgpu::set_vision_slot_surface(slot, 0, leftIOSurface);
++  aurora::webgpu::set_vision_slot_surface(slot, 1, rightIOSurface);
++}
++
++void aurora_vision_set_write_slot(int slot) { aurora::window::set_vision_write_slot(slot); }
++
++bool aurora_vision_get_completion_fence(void** outSharedEvent, uint64_t* outValue) {
++  return aurora::webgpu::vision_completion_fence(outSharedEvent, outValue);
++}
++
++void aurora_vision_sync_render_worker(void) { aurora::gfx::synchronize(); }
 diff --git a/lib/device.cpp b/lib/device.cpp
 index b1a0d8b..1f1c4cc 100644
 --- a/lib/device.cpp
@@ -148,20 +171,37 @@ index 07a0ec1..96d9dc4 100644
    ImGuiIO& io = ImGui::GetIO();
    io.DisplayFramebufferScale = framebufferScale;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index b3ae6cd..b01d012 100644
+index b3ae6cd..8075a63 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -43,6 +43,9 @@ static Module Log("aurora::gpu");
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <mutex>
+ #include <array>
+ #include <cmath>
+ #include <cstdint>
+@@ -43,6 +44,18 @@ static Module Log("aurora::gpu");
  wgpu::Device g_device;
  wgpu::Queue g_queue;
  wgpu::Surface g_surface;
-+static std::array<wgpu::SharedTextureMemory, 2> g_visionEyeMemory{};
-+static std::array<wgpu::Texture, 2> g_visionEyeTexture{};
-+static std::array<wgpu::TextureView, 2> g_visionEyeView{};
++// Triple-buffered per-eye IOSurface targets. Slot 0 is the pair passed to
++// aurora_vision_configure_offscreen; slots 1.. are registered with
++// aurora_vision_set_slot_surfaces before the engine starts.
++static constexpr int kVisionSlots = 3;
++static std::array<std::array<wgpu::SharedTextureMemory, 2>, kVisionSlots> g_visionEyeMemory{};
++static std::array<std::array<wgpu::Texture, 2>, kVisionSlots> g_visionEyeTexture{};
++static std::array<std::array<wgpu::TextureView, 2>, kVisionSlots> g_visionEyeView{};
++static std::array<void*, kVisionSlots * 2> g_visionExtraSurfaces{};
++// Completion fence of the most recent vision present (Dawn queue shared event).
++static void* g_visionFenceEvent = nullptr;
++static std::atomic<uint64_t> g_visionFenceValue{0};
++static std::mutex g_visionFenceMutex;
  wgpu::BackendType g_backendType;
  GraphicsConfig g_graphicsConfig;
  TextureWithSampler g_frameBuffer;
-@@ -811,7 +814,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -811,7 +824,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
    g_dawnInstance->EnableBackendValidation(backend != WGPUBackendType::D3D12);
  #endif
  
@@ -171,7 +211,7 @@ index b3ae6cd..b01d012 100644
      return false;
    }
    {
-@@ -929,6 +933,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -929,6 +943,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      g_adapter.GetFeatures(&supportedFeatures);
      for (size_t i = 0; i < supportedFeatures.featureCount; ++i) {
        const auto feature = supportedFeatures.features[i];
@@ -182,7 +222,7 @@ index b3ae6cd..b01d012 100644
        if (feature == wgpu::FeatureName::CoreFeaturesAndLimits || feature == wgpu::FeatureName::TextureCompressionBC ||
            feature == wgpu::FeatureName::TextureCompressionASTC ||
            feature == wgpu::FeatureName::TextureComponentSwizzle || feature == wgpu::FeatureName::DualSourceBlending) {
-@@ -1046,22 +1054,61 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1046,22 +1064,73 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
    }
    g_queue = g_device.GetQueue();
  
@@ -222,7 +262,18 @@ index b3ae6cd..b01d012 100644
 +    presentMode = select_present_mode(g_surfaceCapabilities);
 +  } else {
 +    const auto& cfg = window::vision_offscreen_config();
-+    void* surfaces[2] = {cfg.leftIOSurface, cfg.rightIOSurface ? cfg.rightIOSurface : cfg.leftIOSurface};
++    for (int slot = 0; slot < kVisionSlots; ++slot) {
++    void* surfaces[2];
++    if (slot == 0) {
++      surfaces[0] = cfg.leftIOSurface;
++      surfaces[1] = cfg.rightIOSurface ? cfg.rightIOSurface : cfg.leftIOSurface;
++    } else {
++      surfaces[0] = g_visionExtraSurfaces[slot * 2];
++      surfaces[1] = g_visionExtraSurfaces[slot * 2 + 1] ? g_visionExtraSurfaces[slot * 2 + 1] : surfaces[0];
++      if (surfaces[0] == nullptr) {
++        continue; // slot not registered: fall back to slot 0 at access time
++      }
++    }
 +    for (int eye = 0; eye < 2; ++eye) {
 +      if (surfaces[eye] == nullptr) {
 +        Log.error("VisionOS offscreen IOSurface {} is null", eye);
@@ -234,8 +285,8 @@ index b3ae6cd..b01d012 100644
 +      wgpu::SharedTextureMemoryDescriptor memDesc{};
 +      memDesc.nextInChain = &ioDesc;
 +      memDesc.label = (eye == 0) ? "VisionOS Left Eye IOSurface" : "VisionOS Right Eye IOSurface";
-+      g_visionEyeMemory[eye] = g_device.ImportSharedTextureMemory(&memDesc);
-+      if (!g_visionEyeMemory[eye]) {
++      g_visionEyeMemory[slot][eye] = g_device.ImportSharedTextureMemory(&memDesc);
++      if (!g_visionEyeMemory[slot][eye]) {
 +        Log.error("Failed to import VisionOS IOSurface {} into Dawn", eye);
 +        return false;
 +      }
@@ -247,31 +298,38 @@ index b3ae6cd..b01d012 100644
 +      texDesc.format = wgpu::TextureFormat::BGRA8Unorm;
 +      texDesc.mipLevelCount = 1;
 +      texDesc.sampleCount = 1;
-+      g_visionEyeTexture[eye] = g_visionEyeMemory[eye].CreateTexture(&texDesc);
-+      if (!g_visionEyeTexture[eye]) {
++      g_visionEyeTexture[slot][eye] = g_visionEyeMemory[slot][eye].CreateTexture(&texDesc);
++      if (!g_visionEyeTexture[slot][eye]) {
 +        Log.error("Failed to create VisionOS shared texture for eye {}", eye);
 +        return false;
 +      }
-+      g_visionEyeView[eye] = g_visionEyeTexture[eye].CreateView();
++      g_visionEyeView[slot][eye] = g_visionEyeTexture[slot][eye].CreateView();
++    }
 +    }
 +    Log.info("VisionOS offscreen IOSurface targets initialized ({}x{}, BGRA8Unorm)", cfg.width, cfg.height);
 +  }
    Log.info("Using surface format {}, present mode {}", magic_enum::enum_name(surfaceFormat),
             magic_enum::enum_name(presentMode));
    const auto size = window::get_window_size();
-@@ -1104,6 +1151,11 @@ void shutdown() {
+@@ -1104,6 +1173,17 @@ void shutdown() {
    g_normalBuffer = {};
    g_graphicsConfig.normalBuffer = false;
    g_queue = {};
-+  for (int eye = 0; eye < 2; ++eye) {
-+    g_visionEyeView[eye] = {};
-+    g_visionEyeTexture[eye] = {};
-+    g_visionEyeMemory[eye] = {};
++  for (int slot = 0; slot < kVisionSlots; ++slot) {
++    for (int eye = 0; eye < 2; ++eye) {
++      g_visionEyeView[slot][eye] = {};
++      g_visionEyeTexture[slot][eye] = {};
++      g_visionEyeMemory[slot][eye] = {};
++    }
++  }
++  {
++    std::lock_guard lock{g_visionFenceMutex};
++    g_visionFenceEvent = nullptr;
 +  }
    g_surface = {};
    g_device = {};
    g_adapter = {};
-@@ -1121,7 +1173,8 @@ void release_surface() noexcept {
+@@ -1121,7 +1201,8 @@ void release_surface() noexcept {
  
  static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight,
                                        bool force) {
@@ -281,7 +339,7 @@ index b3ae6cd..b01d012 100644
      return;
    }
    const bool sizeChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
-@@ -1138,7 +1191,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1138,7 +1219,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
    g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
    auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
    surfaceConfiguration.device = g_device;
@@ -290,53 +348,94 @@ index b3ae6cd..b01d012 100644
      window::SurfaceLock surfaceLock;
      g_surface.Configure(&surfaceConfiguration);
    }
-@@ -1187,6 +1240,32 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
+@@ -1187,6 +1268,71 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
    gfx::gpu_synchronize();
    resize_swapchain_internal(width, height, nativeWidth, nativeHeight, force);
  }
++static int vision_slot_for_access() {
++  int slot = window::vision_write_slot();
++  if (slot < 0 || slot >= kVisionSlots || !g_visionEyeMemory[slot][0]) {
++    slot = 0;
++  }
++  return slot;
++}
++
 +bool begin_vision_eye_access(int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView) {
 +  const int idx = (eye == 1) ? 1 : 0;
-+  if (!g_visionEyeMemory[idx] || !g_visionEyeTexture[idx] || !g_visionEyeView[idx]) {
++  const int slot = vision_slot_for_access();
++  if (!g_visionEyeMemory[slot][idx] || !g_visionEyeTexture[slot][idx] || !g_visionEyeView[slot][idx]) {
 +    return false;
 +  }
 +  wgpu::SharedTextureMemoryBeginAccessDescriptor beginDesc{};
 +  beginDesc.concurrentRead = false;
 +  beginDesc.initialized = false;
 +  beginDesc.fenceCount = 0;
-+  if (!g_visionEyeMemory[idx].BeginAccess(g_visionEyeTexture[idx], &beginDesc)) {
++  if (!g_visionEyeMemory[slot][idx].BeginAccess(g_visionEyeTexture[slot][idx], &beginDesc)) {
 +    return false;
 +  }
-+  outTexture = g_visionEyeTexture[idx];
-+  outView = g_visionEyeView[idx];
++  outTexture = g_visionEyeTexture[slot][idx];
++  outView = g_visionEyeView[slot][idx];
 +  return true;
 +}
 +
 +void end_vision_eye_access(int eye) {
 +  const int idx = (eye == 1) ? 1 : 0;
-+  if (!g_visionEyeMemory[idx] || !g_visionEyeTexture[idx]) {
++  const int slot = vision_slot_for_access();
++  if (!g_visionEyeMemory[slot][idx] || !g_visionEyeTexture[slot][idx]) {
 +    return;
 +  }
 +  wgpu::SharedTextureMemoryEndAccessState endState{};
-+  g_visionEyeMemory[idx].EndAccess(g_visionEyeTexture[idx], &endState);
++  g_visionEyeMemory[slot][idx].EndAccess(g_visionEyeTexture[slot][idx], &endState);
++  // Record the fence Dawn signals once this present has finished on the GPU, so
++  // the consumer can wait for it on the GPU timeline before sampling the slot.
++  if (endState.fenceCount > 0 && endState.fences != nullptr) {
++    wgpu::SharedFenceMTLSharedEventExportInfo metalInfo{};
++    wgpu::SharedFenceExportInfo info{};
++    info.nextInChain = &metalInfo;
++    endState.fences[0].ExportInfo(&info);
++    if (metalInfo.sharedEvent != nullptr) {
++      std::lock_guard lock{g_visionFenceMutex};
++      g_visionFenceEvent = metalInfo.sharedEvent;
++      if (endState.signaledValueCount > 0 && endState.signaledValues != nullptr) {
++        g_visionFenceValue.store(endState.signaledValues[0], std::memory_order_release);
++      }
++    }
++  }
++}
++
++void set_vision_slot_surface(int slot, int eye, void* surface) {
++  if (slot <= 0 || slot >= kVisionSlots || eye < 0 || eye > 1) {
++    return;
++  }
++  g_visionExtraSurfaces[slot * 2 + eye] = surface;
++}
++
++bool vision_completion_fence(void** outEvent, uint64_t* outValue) {
++  std::lock_guard lock{g_visionFenceMutex};
++  if (outEvent) *outEvent = g_visionFenceEvent;
++  if (outValue) *outValue = g_visionFenceValue.load(std::memory_order_acquire);
++  return g_visionFenceEvent != nullptr;
 +}
 +
  } // namespace aurora::webgpu
  
  void aurora_enable_vsync(const bool enabled) {
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
-index a1ce5c0..ba3f48f 100644
+index a1ce5c0..72f55f1 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
-@@ -83,5 +83,7 @@ size_t load_from_cache(void const* key, size_t keySize, void* value, size_t valu
+@@ -83,5 +83,9 @@ size_t load_from_cache(void const* key, size_t keySize, void* value, size_t valu
  void store_to_cache(void const* key, size_t keySize, void const* value, size_t valueSize, void* userdata);
  void cache_prune();
  void cache_shutdown();
 +bool begin_vision_eye_access(int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView);
 +void end_vision_eye_access(int eye);
++void set_vision_slot_surface(int slot, int eye, void* surface);
++bool vision_completion_fence(void** outEvent, uint64_t* outValue);
  
  } // namespace aurora::webgpu
 diff --git a/lib/window.cpp b/lib/window.cpp
-index 2a4aadf..cd34434 100644
+index 2a4aadf..04da8e5 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
 @@ -1,3 +1,5 @@
@@ -345,17 +444,18 @@ index 2a4aadf..cd34434 100644
  #include "window.hpp"
  
  #ifdef AURORA_ENABLE_GX
-@@ -49,6 +51,9 @@ AuroraWindowSize g_windowSize;
+@@ -49,6 +51,10 @@ AuroraWindowSize g_windowSize;
  std::vector<AuroraEvent> g_events;
  std::deque<std::string> g_eventStrings;
  std::atomic_bool g_backgrounded = false;
 +VisionOffscreenConfig g_visionOffscreen{};
 +std::atomic<int> g_visionActiveEye{0};
 +std::atomic<bool> g_visionPaused{false};
++std::atomic<int> g_visionWriteSlot{0};
  #if defined(SDL_PLATFORM_ANDROID)
  std::atomic_bool g_surfaceReady = false;
  #else
-@@ -290,6 +295,15 @@ const AuroraEvent* poll_events() {
+@@ -290,6 +296,15 @@ const AuroraEvent* poll_events() {
    SDL_Event event;
    // Clear out the previous scroll values to prevent ghost input
    input::set_mouse_scroll(0, 0);
@@ -371,7 +471,7 @@ index 2a4aadf..cd34434 100644
    if (is_paused()) {
      ZoneScopedN("SDL_WaitEvent (paused)");
      if (SDL_WaitEvent(&event)) {
-@@ -317,6 +331,9 @@ const AuroraEvent* poll_events() {
+@@ -317,6 +332,9 @@ const AuroraEvent* poll_events() {
  }
  
  bool create_window(AuroraBackend backend) {
@@ -381,7 +481,7 @@ index 2a4aadf..cd34434 100644
    SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
  #if TARGET_OS_IOS || TARGET_OS_TV
    flags |= SDL_WINDOW_FULLSCREEN;
-@@ -409,6 +426,17 @@ bool initialize() {
+@@ -409,6 +427,17 @@ bool initialize() {
    /* We don't want to initialize anything input related here, otherwise the add events will get lost to the void */
    TRY(SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), "Error setting {}: {}", SDL_HINT_ORIENTATIONS,
        SDL_GetError());
@@ -399,7 +499,7 @@ index 2a4aadf..cd34434 100644
    TRY(SDL_InitSubSystem(SDL_INIT_EVENTS | SDL_INIT_VIDEO), "Error initializing SDL: {}", SDL_GetError());
    time::internal::set_pause_reason(time::internal::PauseReason::Surface,
                                     !g_surfaceReady.load(std::memory_order_acquire));
-@@ -439,7 +467,9 @@ bool initialize_event_watch() {
+@@ -439,7 +468,9 @@ bool initialize_event_watch() {
  void shutdown() {
    SDL_RemoveEventWatch(lifecycle_event_watch, nullptr);
    destroy_window();
@@ -410,7 +510,7 @@ index 2a4aadf..cd34434 100644
    SDL_Quit();
  }
  
-@@ -448,9 +478,16 @@ AuroraWindowSize get_window_size() {
+@@ -448,9 +479,16 @@ AuroraWindowSize get_window_size() {
    int height = 0;
    int native_fb_w = 0;
    int native_fb_h = 0;
@@ -430,7 +530,7 @@ index 2a4aadf..cd34434 100644
  
    int fb_w = native_fb_w;
    int fb_h = native_fb_h;
-@@ -472,7 +509,7 @@ AuroraWindowSize get_window_size() {
+@@ -472,7 +510,7 @@ AuroraWindowSize get_window_size() {
      }
    }
  
@@ -439,7 +539,7 @@ index 2a4aadf..cd34434 100644
    return {
        .width = static_cast<uint32_t>(width),
        .height = static_cast<uint32_t>(height),
-@@ -489,6 +526,9 @@ SDL_Window* get_sdl_window() { return g_window; }
+@@ -489,6 +527,9 @@ SDL_Window* get_sdl_window() { return g_window; }
  SDL_Renderer* get_sdl_renderer() { return g_renderer; }
  
  bool is_paused() noexcept {
@@ -449,7 +549,7 @@ index 2a4aadf..cd34434 100644
    if (!is_presentable()) {
      return true;
    }
-@@ -505,6 +545,9 @@ bool is_paused() noexcept {
+@@ -505,6 +546,9 @@ bool is_paused() noexcept {
  }
  
  bool is_presentable() noexcept {
@@ -459,7 +559,7 @@ index 2a4aadf..cd34434 100644
    return g_window != nullptr && !g_backgrounded.load(std::memory_order_acquire) &&
           g_surfaceReady.load(std::memory_order_acquire);
  }
-@@ -532,25 +575,30 @@ bool push_custom_event(CustomEvent eventType) {
+@@ -532,25 +576,30 @@ bool push_custom_event(CustomEvent eventType) {
  }
  
  void set_title(const char* title) {
@@ -491,7 +591,7 @@ index 2a4aadf..cd34434 100644
    TRY_WARN(SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED),
             "Failed to center window: {}", SDL_GetError());
  }
-@@ -589,6 +637,16 @@ void set_frame_buffer_aspect_fit(bool fit) {
+@@ -589,6 +638,18 @@ void set_frame_buffer_aspect_fit(bool fit) {
  
  void set_background_input(bool value) { SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, value ? "1" : "0"); }
  
@@ -505,14 +605,16 @@ index 2a4aadf..cd34434 100644
 +}
 +int vision_active_eye() noexcept { return g_visionActiveEye.load(std::memory_order_acquire); }
 +void set_vision_paused(bool paused) noexcept { g_visionPaused.store(paused, std::memory_order_release); }
++void set_vision_write_slot(int slot) noexcept { g_visionWriteSlot.store(slot < 0 ? 0 : slot, std::memory_order_release); }
++int vision_write_slot() noexcept { return g_visionWriteSlot.load(std::memory_order_acquire); }
  } // namespace aurora::window
  
  #if defined(SDL_PLATFORM_ANDROID)
 diff --git a/lib/window.hpp b/lib/window.hpp
-index 51257ea..871e8ef 100644
+index 51257ea..0ca70ba 100644
 --- a/lib/window.hpp
 +++ b/lib/window.hpp
-@@ -51,4 +51,20 @@ void request_frame_buffer_resize();
+@@ -51,4 +51,22 @@ void request_frame_buffer_resize();
  void set_frame_buffer_scale(float scale);
  void set_frame_buffer_aspect_fit(bool fit);
  void set_background_input(bool value);
@@ -532,4 +634,6 @@ index 51257ea..871e8ef 100644
 +void set_vision_active_eye(int eye) noexcept;
 +int vision_active_eye() noexcept;
 +void set_vision_paused(bool paused) noexcept;
++void set_vision_write_slot(int slot) noexcept;
++int vision_write_slot() noexcept;
  }; // namespace aurora::window

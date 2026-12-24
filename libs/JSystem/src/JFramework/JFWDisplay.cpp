@@ -18,6 +18,10 @@
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/logging.h"
 #include "dusk/settings.h"
+#include "dusk/vision_stereo.hpp"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "dusk/time.h"
 #include "helpers/gx_helper.h"
 
@@ -393,6 +397,15 @@ static void waitForTick(u32 p1, u16 p2) {
     if (fopOvlpM_IsPeek() && dusk::getTransientSettings().stateShareLoadActive) {
         return;
     }
+
+#if defined(TARGET_OS_VISION) && TARGET_OS_VISION
+    // visionOS stereo draws the painter once per eye. Waiting for the 30 Hz tick on the
+    // right eye as well halved the loop to ~15 Hz; the right eye belongs to the same
+    // game frame, and the visionOS loop pacer in main01 sets the rate.
+    if (dusk::vision::is_stereo_active() && dusk::vision::current_eye() == 1) {
+        return;
+    }
+#endif
 
     ZoneScopedC(tracy::Color::DimGray);
 #endif

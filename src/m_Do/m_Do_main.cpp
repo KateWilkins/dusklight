@@ -77,9 +77,17 @@
 #include "dusk/vision_stereo.hpp"
 #include "f_pc/f_pc_draw.h"
 #include <atomic>
+#include <chrono>
+#include <thread>
 
 static std::atomic<bool> g_visionEmbeddedMode{false};
 static std::atomic<bool> g_visionStopRequested{false};
+
+extern "C" {
+// Implemented in the visionOS bridge (platforms/visionos/Bridge). Only called when embedded.
+int dusk_vision_bridge_acquire_write_slot(void);
+void dusk_vision_bridge_publish_pair(int slot, int stereo);
+}
 
 #include "d/actor/d_a_movie_player.h"
 
@@ -281,11 +289,25 @@ void main01(void) {
         if (g_visionStopRequested.load(std::memory_order_acquire)) {
             goto exit;
         }
+        int visionWriteSlot = 0;
+        bool visionSkipIteration = false;
+        int visionSimTicks = 0;
+        if (g_visionEmbeddedMode.load(std::memory_order_acquire)) {
+            // Pick a buffer slot that the display is not reading; -1 means all slots are busy,
+            // in which case this iteration renders nothing new and the display keeps the last pair.
+            visionWriteSlot = dusk_vision_bridge_acquire_write_slot();
+            visionSkipIteration = visionWriteSlot < 0;
+            aurora_vision_set_write_slot(visionWriteSlot);
+        }
+      if (!visionSkipIteration) {
         dusk::vision::begin_eye_pass(0);
         aurora_vision_set_active_eye(0);
 
         if (!aurora_begin_frame()) {
             DuskLog.debug("aurora_begin_frame returned false, skipping draw this frame");
+            if (g_visionEmbeddedMode.load(std::memory_order_acquire) && visionWriteSlot >= 0) {
+                dusk_vision_bridge_publish_pair(visionWriteSlot, -1); // release the slot, nothing new
+            }
             continue;
         }
 
@@ -297,6 +319,7 @@ void main01(void) {
         dusk::ui::update();
 
         const auto timing = dusk::game_clock::advance();
+        visionSimTicks = timing.separatePresentation ? timing.numSimTicks : 1;
         if (timing.separatePresentation) {
             if (timing.numSimTicks > 0) {
                 dusk::interp::begin_frame(0.0f);
@@ -346,6 +369,7 @@ void main01(void) {
 
         aurora_end_frame();
         dusk::vision::end_eye_pass(0);
+        bool visionStereoPair = false;
 
         if (dusk::vision::is_stereo_active() && !g_visionStopRequested.load(std::memory_order_acquire)) {
             dusk::vision::begin_eye_pass(1);
@@ -363,13 +387,20 @@ void main01(void) {
                     cAPIGph_Painter();
                 }
                 aurora_end_frame();
+                visionStereoPair = true;
             }
             dusk::vision::end_eye_pass(1);
             dusk::vision::begin_eye_pass(0);
             aurora_vision_set_active_eye(0);
         }
 
+        if (g_visionEmbeddedMode.load(std::memory_order_acquire) && visionWriteSlot >= 0) {
+            // Hand the finished left/right pair (same game frame) to the display.
+            dusk_vision_bridge_publish_pair(visionWriteSlot, visionStereoPair ? 1 : 0);
+        }
+
         FrameMark;
+      }
 
 #if BOREALIS_HAS_DISCORD
         dusk::discord::run_callbacks();
@@ -380,7 +411,53 @@ void main01(void) {
         static double last_fps_setting = 0.0;
         static Limiter::duration_t target_ns = 0;
 
-        if (dusk::getSettings().game.enableFrameInterpolation.getValue() ==
+        if (g_visionEmbeddedMode.load(std::memory_order_acquire)) {
+            // visionOS renders offscreen, so there is no vsync present to pace the loop.
+            // Pace every interpolation mode: 30 Hz when interpolation is Off (one simulation
+            // tick per iteration), 60 Hz when interpolation is on (simulation stays at 30 Hz
+            // via the game clock, presentation is interpolated).
+            static auto visionNextDeadline = std::chrono::steady_clock::now();
+            static double visionPaceHz = 0.0;
+            static uint64_t visionStatLoops = 0;
+            static uint64_t visionStatTicks = 0;
+            static auto visionStatStart = std::chrono::steady_clock::now();
+            const bool interpOn =
+                dusk::getSettings().game.enableFrameInterpolation.getValue() != dusk::FrameInterpMode::Off;
+            const double hz = dusk::getTransientSettings().turboMode ? 0.0 : (interpOn ? 60.0 : 30.0);
+            visionStatLoops++;
+            visionStatTicks += static_cast<uint64_t>(std::max(visionSimTicks, 0));
+            {
+                const auto now = std::chrono::steady_clock::now();
+                const double elapsed = std::chrono::duration<double>(now - visionStatStart).count();
+                if (elapsed >= 2.0) {
+                    DuskLog.info("[vision-pace] target={:.0f}Hz loop={:.1f}/s simTicks={:.1f}/s interp={}", hz,
+                                 visionStatLoops / elapsed, visionStatTicks / elapsed, interpOn ? 1 : 0);
+                    visionStatStart = now;
+                    visionStatLoops = 0;
+                    visionStatTicks = 0;
+                }
+            }
+            if (hz > 0.0) {
+                const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(1.0 / hz));
+                auto now = std::chrono::steady_clock::now();
+                if (hz != visionPaceHz) {
+                    // Target changed: re-anchor.
+                    visionPaceHz = hz;
+                    visionNextDeadline = now;
+                }
+                visionNextDeadline += period;
+                if (visionNextDeadline > now) {
+                    std::this_thread::sleep_until(visionNextDeadline);
+                } else if (now - visionNextDeadline > period) {
+                    // More than a frame behind: drop the debt instead of bursting to catch up.
+                    visionNextDeadline = now;
+                }
+            } else {
+                visionPaceHz = 0.0;
+            }
+            main_loop_limiter.Reset();
+        } else if (dusk::getSettings().game.enableFrameInterpolation.getValue() ==
                 dusk::FrameInterpMode::Capped &&
             !dusk::getTransientSettings().turboMode)
         {

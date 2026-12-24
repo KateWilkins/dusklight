@@ -215,6 +215,8 @@ private final class DusklightStereoScreenEntity {
             return
         }
 
+        // GPU-side wait until the bridge blit into the eye textures has finished.
+        dusk_vision_bridge_encode_consumer_wait(guest.bridgeHandle, Unmanaged.passUnretained(cmdBuf).toOpaque())
         let dstL = leftLowLevel.replace(using: cmdBuf)
         let dstR = rightLowLevel.replace(using: cmdBuf)
         if let blit = cmdBuf.makeBlitCommandEncoder() {

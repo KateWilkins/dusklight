@@ -246,6 +246,9 @@ final class PortalShellRenderer {
 
         nativeGuest?.renderFrame()
 
+        if let h = nativeGuest?.bridgeHandle {
+            dusk_vision_bridge_encode_consumer_wait(h, Unmanaged.passUnretained(commandBuffer).toOpaque())
+        }
         let leftTex = nativeGuest?.eyeTexture(0)
         let rightTex = nativeGuest?.eyeTexture(1) ?? leftTex
 
