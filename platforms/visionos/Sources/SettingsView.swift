@@ -58,19 +58,37 @@ struct SettingsView: View {
                             HStack {
                                 Text("Portal World Scale")
                                 Spacer()
-                                Text(String(format: "%.3f m/u", model.portalWorldScale))
+                                Text(String(format: "%.1f mm/u", model.portalWorldScale * 1000.0))
                                     .font(.footnote.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
-                            Slider(value: $model.portalWorldScale, in: 0.003...0.03) {
+                            Slider(value: $model.portalWorldScale, in: 0.0015...0.015) {
                                 Text("Portal World Scale")
                             } minimumValueLabel: {
                                 Text("Diorama").font(.footnote).foregroundStyle(.secondary)
                             } maximumValueLabel: {
-                                Text("Giant").font(.footnote).foregroundStyle(.secondary)
+                                Text("Life-size").font(.footnote).foregroundStyle(.secondary)
                             }
                             .labelsHidden()
                             .accessibilityIdentifier("settings.portalWorldScale")
+                        }
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text("Portal Size")
+                                Spacer()
+                                Text(String(format: "%.2f m", model.portalWidthMeters))
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $model.portalWidthMeters, in: 0.8...2.8) {
+                                Text("Portal Size")
+                            } minimumValueLabel: {
+                                Text("Small").font(.footnote).foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Text("Large").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.portalWidthMeters")
                         }
                     }
                 } footer: {

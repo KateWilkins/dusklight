@@ -96,7 +96,8 @@ final class PlayerModelTests: XCTestCase {
 
         XCTAssertEqual(model.stereoDepth, 0.525, accuracy: 1e-6)
         XCTAssertEqual(model.convergenceDistance, 360.0, accuracy: 1e-6)
-        XCTAssertEqual(model.portalWorldScale, 0.01, accuracy: 1e-6)
+        XCTAssertEqual(model.portalWorldScale, 0.0045, accuracy: 1e-6)
+        XCTAssertEqual(model.portalWidthMeters, 1.60, accuracy: 1e-6)
         XCTAssertEqual(guest.lastStereoDepth, 0.525, accuracy: 1e-6)
         XCTAssertEqual(guest.lastConvergenceDistance, 360.0, accuracy: 1e-6)
 

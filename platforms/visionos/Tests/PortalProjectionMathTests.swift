@@ -101,12 +101,12 @@ final class PortalProjectionMathTests: XCTestCase {
         let kL = PortalProjectionMath.kooimaPortalEye(
             deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement,
             portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
-            spawnDistanceMeters: 1.45, worldScale: 0.01
+            glassDepthUnits: 360.0, worldScale: 0.01
         )
         let kR = PortalProjectionMath.kooimaPortalEye(
             deviceTransform: headPose, eyeLocal: eyeR, portalPlacement: placement,
             portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
-            spawnDistanceMeters: 1.45, worldScale: 0.01
+            glassDepthUnits: 360.0, worldScale: 0.01
         )
 
         // At 0.01 m/unit: 6.4 cm IPD -> -3.2 and +3.2 TP units; portal 1.28x0.72 m -> halfW=64, halfH=36
@@ -116,7 +116,73 @@ final class PortalProjectionMathTests: XCTestCase {
         XCTAssertEqual(kL.ez, 145.0, accuracy: 1e-3)
         XCTAssertEqual(kL.halfWidth, 64.0, accuracy: 1e-3)
         XCTAssertEqual(kL.halfHeight, 36.0, accuracy: 1e-3)
-        XCTAssertEqual(kL.refDistance, 145.0, accuracy: 1e-3)
+        XCTAssertEqual(kL.refDistance, 360.0, accuracy: 1e-3)
+    }
+
+    /// Projects a base-camera-space point through the same view shift + Kooima frustum the engine applies
+    /// (vision_stereo.cpp: view translation -= (ex, ey, ez - refDistance)).
+    private func projectBasePoint(_ p: SIMD3<Float>, eye: PortalProjectionMath.KooimaPortalEye) -> SIMD2<Float> {
+        let shifted = SIMD4<Float>(p.x - eye.ex, p.y - eye.ey, p.z - (eye.ez - eye.refDistance), 1.0)
+        let proj = PortalProjectionMath.kooimaGXFrustum(eye: eye, nearZ: 5.0, farZ: 100000.0)
+        let clip = proj * shifted
+        return SIMD2<Float>(clip.x / clip.w, clip.y / clip.w)
+    }
+
+    func testPortalGlassAnchoredAtFixedGameDepthSoWorldScaleScalesTheWorld() {
+        var headPose = matrix_identity_float4x4
+        headPose.columns.3 = SIMD4<Float>(0, 1.40, 0, 1)
+        let placement = PortalProjectionMath.placementInFront(of: headPose, distance: 1.45, verticalDrop: 0.06)
+        // Cyclopean eye sitting at the spawn distance, centred on the portal.
+        let eye = matrix_identity_float4x4
+
+        func kooima(_ scale: Float, halfW: Float = 0.80) -> PortalProjectionMath.KooimaPortalEye {
+            PortalProjectionMath.kooimaPortalEye(
+                deviceTransform: headPose, eyeLocal: eye, portalPlacement: placement,
+                portalHalfWidthMeters: halfW, portalHalfHeightMeters: halfW * 9.0 / 16.0,
+                glassDepthUnits: 360.0, worldScale: scale
+            )
+        }
+
+        let small = kooima(0.0015)
+        let mid = kooima(0.0045)
+        let big = kooima(0.015)
+
+        // refDistance is the fixed glass depth in TP units, never spawnDistance / worldScale.
+        for k in [small, mid, big] {
+            XCTAssertEqual(k.refDistance, 360.0, accuracy: 1e-3)
+        }
+
+        // Sitting at 1.45 m, ez = 1.45 / worldScale: changing worldScale moves the virtual eye
+        // relative to the glass (ez - refDistance changes with scale).
+        XCTAssertEqual(small.ez, 1.45 / 0.0015, accuracy: 0.05)
+        XCTAssertEqual(mid.ez, 1.45 / 0.0045, accuracy: 0.05)
+        XCTAssertEqual(big.ez, 1.45 / 0.015, accuracy: 0.05)
+        XCTAssertNotEqual(small.ez - small.refDistance, big.ez - big.refDistance, accuracy: 1.0)
+        XCTAssertGreaterThan(small.ez - small.refDistance, 0)
+        XCTAssertLessThan(big.ez - big.refDistance, 0)
+
+        // A point on the glass plane (z_base = -360) projects identically at every scale in depth:
+        // its shifted depth is -ez, so it maps onto the portal glass.
+        // Its horizontal NDC scales linearly with worldScale: x_ndc = x * worldScale / halfWidthMeters.
+        let x: Float = 20.0
+        let onGlass = SIMD3<Float>(x, 0, -360.0)
+        let ndcSmall = projectBasePoint(onGlass, eye: small).x
+        let ndcMid = projectBasePoint(onGlass, eye: mid).x
+        let ndcBig = projectBasePoint(onGlass, eye: big).x
+        XCTAssertEqual(ndcSmall, x * 0.0015 / 0.80, accuracy: 1e-4)
+        XCTAssertEqual(ndcMid, x * 0.0045 / 0.80, accuracy: 1e-4)
+        XCTAssertEqual(ndcBig, x * 0.015 / 0.80, accuracy: 1e-4)
+        XCTAssertEqual(ndcBig / ndcSmall, 10.0, accuracy: 1e-3)
+
+        // Default portal width 1.60 m -> halfWidth 0.80 m; changing halfWidth scales the frustum
+        // (game-unit half extents) inversely, without touching refDistance.
+        let wide = kooima(0.0045, halfW: 1.40)
+        XCTAssertEqual(mid.halfWidth, 0.80 / 0.0045, accuracy: 1e-2)
+        XCTAssertEqual(mid.halfHeight, 0.45 / 0.0045, accuracy: 1e-2)
+        XCTAssertEqual(wide.halfWidth, 1.40 / 0.0045, accuracy: 1e-2)
+        XCTAssertEqual(wide.refDistance, 360.0, accuracy: 1e-3)
+        let ndcWide = projectBasePoint(onGlass, eye: wide).x
+        XCTAssertEqual(ndcWide, ndcMid * (0.80 / 1.40), accuracy: 1e-4)
     }
 
     func testPortalMetalShadersAndPipelinesCompile() throws {

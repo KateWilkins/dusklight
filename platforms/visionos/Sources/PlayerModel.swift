@@ -278,8 +278,11 @@ public final class PlayerModel {
         didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance) }
     }
 
-    /// 3D Portal world scale in metres per TP game unit (0.01 = 1 cm/unit, life-size).
-    public var portalWorldScale: Double = 0.01
+    /// 3D Portal world scale in metres per TP game unit (0.0015 = diorama, 0.015 = life-size).
+    public var portalWorldScale: Double = 0.0045
+
+    /// 3D Portal glass width in metres (16:9, height = width * 9/16). Range 0.8...2.8 m.
+    public var portalWidthMeters: Double = 1.60
 
     public var showFps: Bool = true
     public var fps: Double = 60.0

@@ -406,6 +406,9 @@ final class PortalShellRenderer {
         var viewProj: [simd_float4x4] = [matrix_identity_float4x4, matrix_identity_float4x4]
         let nativeGuest = model.guest as? NativeDusklightGuest
         let worldScale = Float(model.portalWorldScale)
+        // Live Portal Size slider: width in metres -> half extents, 16:9.
+        let halfW = Float(max(0.4, min(model.portalWidthMeters * 0.5, 1.5)))
+        let halfH = halfW * (9.0 / 16.0)
 
         for i in 0..<viewCount {
             let view = drawable.views[i]
@@ -418,9 +421,9 @@ final class PortalShellRenderer {
                 deviceTransform: headFromWorld,
                 eyeLocal: view.transform,
                 portalPlacement: portalPlacement,
-                portalHalfWidthMeters: Self.portalHalfWidth,
-                portalHalfHeightMeters: Self.portalHalfHeight,
-                spawnDistanceMeters: Self.portalSpawnDistance,
+                portalHalfWidthMeters: halfW,
+                portalHalfHeightMeters: halfH,
+                glassDepthUnits: 360.0,
                 worldScale: worldScale
             )
             nativeGuest?.setPortalEyeParams(eye: i, params: kooima)
@@ -460,8 +463,10 @@ final class PortalShellRenderer {
         var uniforms = PortalUniforms(
             viewProj0: viewProj[0],
             viewProj1: viewCount > 1 ? viewProj[1] : viewProj[0],
+            // portalPlacement stays a pure rigid transform (kooimaPortalEye inverts it in metres);
+            // the quad itself is sized by portalHalfSizeAndEye in the vertex shader.
             portalModel: portalPlacement,
-            portalHalfSizeAndEye: SIMD4<Float>(Self.portalHalfWidth, Self.portalHalfHeight, 0, Float(CACurrentMediaTime()))
+            portalHalfSizeAndEye: SIMD4<Float>(halfW, halfH, 0, Float(CACurrentMediaTime()))
         )
 
         let isLayered = drawable.colorTextures.count == 1 && viewCount > 1

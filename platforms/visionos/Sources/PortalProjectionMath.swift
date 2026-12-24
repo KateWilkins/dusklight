@@ -79,13 +79,20 @@ public enum PortalProjectionMath {
     }
 
     /// Computes Kooima off-axis portal eye parameters in Twilight Princess game units.
+    ///
+    /// The portal glass is anchored at a fixed game-world depth (`glassDepthUnits`, TP units) in the
+    /// base camera space, so `refDistance` does NOT depend on `worldScale`. The eye's distance from the
+    /// glass in game units is `ez = eyeDistanceMeters / worldScale`, so changing `worldScale` moves the
+    /// virtual eye closer to or further from the glass and scales the world: a point on the glass at
+    /// `z_base = -glassDepthUnits` lands at `z_eye = -ez` (zero disparity on the glass at every scale)
+    /// and projects to `x_ndc = x_base / halfWidth = x_base * worldScale / portalHalfWidthMeters`.
     public static func kooimaPortalEye(
         deviceTransform: simd_float4x4,
         eyeLocal: simd_float4x4,
         portalPlacement: simd_float4x4,
         portalHalfWidthMeters: Float,
         portalHalfHeightMeters: Float,
-        spawnDistanceMeters: Float,
+        glassDepthUnits: Float = 360.0,
         worldScale: Float
     ) -> KooimaPortalEye {
         let s = max(worldScale, 0.0005)
@@ -101,7 +108,7 @@ public enum PortalProjectionMath {
             ez: max(localMeters.z, minEzMeters) / s,
             halfWidth: max(portalHalfWidthMeters, 0.05) / s,
             halfHeight: max(portalHalfHeightMeters, 0.05) / s,
-            refDistance: max(spawnDistanceMeters, 0.1) / s
+            refDistance: max(glassDepthUnits, 10.0)
         )
     }
 
