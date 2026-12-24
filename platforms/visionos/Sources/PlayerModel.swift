@@ -215,16 +215,26 @@ public final class PlayerModel {
     public var ipdProbeFinished: Bool = false
     /// The probe runs at most once per app run.
     public private(set) var ipdProbeAttempted: Bool = false
+    /// Why the headset IPD is still the default after a probe attempt, e.g.
+    /// "open failed", "user cancelled", "timeout". nil while untried, probing, or measured.
+    public private(set) var ipdProbeStatus: String? = nil
+    /// Why the 3D Portal ImmersiveSpace is not open, if opening it failed or it closed unexpectedly.
+    public var portalSpaceError: String? = nil
+    /// Bumped by the Retry button so the Play window re-runs the immersive-space sync.
+    public private(set) var portalRetryRequests: Int = 0
 
     /// 3D Window stereo separation, 0...1, derived from the headset IPD so it cannot drift.
     public var stereoDepth: Double {
         min(max(measuredIpdMeters / Self.stereoDepthFullScaleMeters, 0.0), 1.0)
     }
 
-    /// Read-only Settings text, e.g. "63.4 mm" or "63.0 mm (default)".
+    /// Read-only Settings text, e.g. "63.4 mm", "63.0 mm (default)",
+    /// "63.0 mm (default — open failed)" or "63.0 mm (default — timeout)".
     public var headsetIpdDescription: String {
         let mm = String(format: "%.1f mm", measuredIpdMeters * 1000.0)
-        return hasMeasuredIpd ? mm : "\(mm) (default)"
+        if hasMeasuredIpd { return mm }
+        if let ipdProbeStatus { return "\(mm) (default — \(ipdProbeStatus))" }
+        return "\(mm) (default)"
     }
 
     /// Whether entering 3D Window should open the one-frame IPD probe.
@@ -236,6 +246,18 @@ public final class PlayerModel {
         ipdProbeAttempted = true
         ipdProbeFinished = false
         isProbingIpd = true
+        ipdProbeStatus = nil
+    }
+
+    /// Records why the probe did not measure the IPD (ignored once a measurement exists).
+    public func noteIpdProbeFailure(_ reason: String) {
+        guard !hasMeasuredIpd else { return }
+        ipdProbeStatus = reason
+    }
+
+    public func requestPortalRetry() {
+        portalSpaceError = nil
+        portalRetryRequests += 1
     }
 
     /// Records the headset's measured eye separation (metres), clamped to a sane adult range,
@@ -245,6 +267,7 @@ public final class PlayerModel {
         let clamped = min(max(meters, Self.ipdRangeMeters.lowerBound), Self.ipdRangeMeters.upperBound)
         measuredIpdMeters = clamped
         hasMeasuredIpd = true
+        ipdProbeStatus = nil
         guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
     }
 

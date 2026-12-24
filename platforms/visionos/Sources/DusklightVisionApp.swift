@@ -1,8 +1,22 @@
 import Metal
 import simd
+import os
 import CompositorServices
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Diagnostics for opening/closing ImmersiveSpaces (IPD probe and 3D Portal).
+/// Read on a Mac with: log stream --predicate 'subsystem == "dev.trantor.dusklight.vision"'
+let immersiveLog = Logger(subsystem: "dev.trantor.dusklight.vision", category: "Immersive")
+
+func describe(_ result: OpenImmersiveSpaceAction.Result) -> String {
+    switch result {
+    case .opened: return "opened"
+    case .userCancelled: return "userCancelled"
+    case .error: return "error"
+    @unknown default: return "unknown(\(String(describing: result)))"
+    }
+}
 
 @main
 struct DusklightVisionApp: App {
@@ -197,6 +211,9 @@ struct PlayWindow: View {
         .onChange(of: model.renderMode) { _, _ in
             Task { await syncImmersiveSpaces() }
         }
+        .onChange(of: model.portalRetryRequests) { _, _ in
+            Task { await syncImmersiveSpaces() }
+        }
     }
 
     /// Keeps the open ImmersiveSpace in step with renderMode:
@@ -223,29 +240,49 @@ struct PlayWindow: View {
     private func reconcileImmersiveSpaces() async {
         if model.renderMode == .immersivePortal {
             if openSpace == .ipdProbe {
+                immersiveLog.info("dismissImmersiveSpace: closing IPD probe to make way for 3D Portal")
                 await dismissImmersiveSpace()
                 openSpace = .none
                 model.isProbingIpd = false
             }
             if openSpace == .none {
-                if case .opened = await openImmersiveSpace(id: SceneID.portal) {
+                let result = await openImmersiveSpace(id: SceneID.portal)
+                immersiveLog.info("openImmersiveSpace(id: \(SceneID.portal, privacy: .public)) -> \(describe(result), privacy: .public)")
+                switch result {
+                case .opened:
                     openSpace = .portal
+                    model.portalSpaceError = nil
+                case .userCancelled:
+                    model.portalSpaceError = "visionOS cancelled opening the 3D Portal space."
+                case .error:
+                    model.portalSpaceError = "visionOS refused to open the 3D Portal space (error)."
+                @unknown default:
+                    model.portalSpaceError = "Unknown result opening the 3D Portal space."
                 }
             }
             return
         }
 
         if openSpace == .portal {
+            immersiveLog.info("dismissImmersiveSpace: closing 3D Portal (mode is \(model.renderMode.rawValue, privacy: .public))")
             await dismissImmersiveSpace()
             openSpace = .none
         }
+        model.portalSpaceError = nil
 
         guard model.needsIpdProbe, openSpace == .none else { return }
 
         model.beginIpdProbe()
-        guard case .opened = await openImmersiveSpace(id: SceneID.ipdProbe) else {
+        let probeResult = await openImmersiveSpace(id: SceneID.ipdProbe)
+        immersiveLog.info("openImmersiveSpace(id: \(SceneID.ipdProbe, privacy: .public)) -> \(describe(probeResult), privacy: .public)")
+        guard case .opened = probeResult else {
             // Simulator or visionOS refused the space: keep the 6.3 cm default.
             model.isProbingIpd = false
+            if case .userCancelled = probeResult {
+                model.noteIpdProbeFailure("user cancelled")
+            } else {
+                model.noteIpdProbeFailure("open failed")
+            }
             return
         }
         openSpace = .ipdProbe
@@ -260,10 +297,15 @@ struct PlayWindow: View {
         }
 
         if openSpace == .ipdProbe {
+            immersiveLog.info("dismissImmersiveSpace: closing IPD probe (measured: \(model.hasMeasuredIpd), renderer finished: \(model.ipdProbeFinished))")
             await dismissImmersiveSpace()
             openSpace = .none
         }
         model.isProbingIpd = false
+        if !model.hasMeasuredIpd && model.renderMode == .stereoWindow {
+            immersiveLog.error("IPD probe closed without a measurement; keeping the 63 mm default")
+            model.noteIpdProbeFailure("timeout")
+        }
     }
 }
 
@@ -313,26 +355,53 @@ private struct FpsBadge: View {
 
 /// Shown in the Play window while 3D Portal ImmersiveSpace owns rendering,
 /// preventing StereoScreenView from racing with PortalShellRenderer while keeping controls reachable.
+/// If the portal space failed to open, shows the failure and a Retry button instead of claiming it is open.
 private struct PortalActivePlaceholder: View {
     @Bindable var model: PlayerModel
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "view.3d")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.teal)
-            Text("3D Portal Active")
-                .font(.title2.weight(.semibold))
-            Text("Look ahead for the floating Twilight Princess portal.\nUse the side controls or Settings to adjust scale or switch modes.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            Button("Exit 3D Portal") {
-                model.renderMode = .stereoWindow
+            if let error = model.portalSpaceError {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(.orange)
+                Text("3D Portal Could Not Open")
+                    .font(.title2.weight(.semibold))
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                    .accessibilityIdentifier("portal.error")
+                HStack(spacing: 16) {
+                    Button("Retry") {
+                        model.requestPortalRetry()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("portal.retry")
+                    Button("Exit 3D Portal") {
+                        model.renderMode = .stereoWindow
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("portal.exit")
+                }
+            } else {
+                Image(systemName: "view.3d")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(.teal)
+                Text("3D Portal Active")
+                    .font(.title2.weight(.semibold))
+                Text("Look ahead for the floating Twilight Princess portal.\nUse the side controls or Settings to adjust scale or switch modes.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                Button("Exit 3D Portal") {
+                    model.renderMode = .stereoWindow
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("portal.exit")
             }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("portal.exit")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
@@ -345,6 +414,8 @@ struct IpdProbeLayerConfiguration: CompositorLayerConfiguration {
         configuration.colorFormat = .rgba16Float
         configuration.depthFormat = .depth32Float
         configuration.layout = capabilities.supportedLayouts(options: []).contains(.layered) ? .layered : .dedicated
+        // The probe only clears to transparent; no rasterization rate maps are needed.
+        configuration.isFoveationEnabled = false
     }
 }
 
@@ -362,6 +433,7 @@ final class IpdProbeRenderer {
     }
 
     func start() {
+        immersiveLog.info("IPD probe renderer started; layer state = \(String(describing: self.layerRenderer.state), privacy: .public)")
         let thread = Thread { [self] in
             self.run()
         }
@@ -371,7 +443,13 @@ final class IpdProbeRenderer {
 
     private func run() {
         let deadline = Date().addingTimeInterval(1.8)
+        var lastState: String?
         while Date() < deadline {
+            let state = String(describing: layerRenderer.state)
+            if state != lastState {
+                immersiveLog.info("IPD probe layerRenderer.state = \(state, privacy: .public)")
+                lastState = state
+            }
             switch layerRenderer.state {
             case .paused:
                 layerRenderer.waitUntilRunning()
@@ -381,6 +459,7 @@ final class IpdProbeRenderer {
                     return
                 }
             case .invalidated:
+                immersiveLog.info("IPD probe layer invalidated before a measurement")
                 finish()
                 return
             @unknown default:
@@ -388,6 +467,7 @@ final class IpdProbeRenderer {
                 return
             }
         }
+        immersiveLog.error("IPD probe timed out after 1.8 s without a stereo drawable")
         finish()
     }
 
@@ -407,10 +487,12 @@ final class IpdProbeRenderer {
         // Collect every eye position (device space). Layered layout has both views in one
         // drawable; dedicated layout has one view per drawable.
         var eyePositions: [SIMD3<Float>] = []
-        for drawable in drawables {
-            for view in drawable.views {
+        var viewLog: [String] = []
+        for (di, drawable) in drawables.enumerated() {
+            for (vi, view) in drawable.views.enumerated() {
                 let c = view.transform.columns.3
                 eyePositions.append(SIMD3<Float>(c.x, c.y, c.z))
+                viewLog.append(String(format: "drawable %d view %d pos (%.4f, %.4f, %.4f)", di, vi, c.x, c.y, c.z))
             }
             clearTransparent(drawable: drawable, commandBuffer: commandBuffer)
             drawable.encodePresent(commandBuffer: commandBuffer)
@@ -418,14 +500,21 @@ final class IpdProbeRenderer {
         commandBuffer.commit()
         frame.endSubmission()
 
-        guard eyePositions.count >= 2 else { return false }
+        let summary = "drawables=\(drawables.count) views=\(eyePositions.count) [\(viewLog.joined(separator: "; "))]"
+        guard eyePositions.count >= 2 else {
+            immersiveLog.info("IPD probe frame has fewer than 2 eye views: \(summary, privacy: .public)")
+            return false
+        }
         let ipd = Double(simd_distance(eyePositions[0], eyePositions[1]))
+        immersiveLog.info("IPD probe \(summary, privacy: .public) -> IPD \(String(format: "%.2f", ipd * 1000.0), privacy: .public) mm")
         if ipd.isFinite && ipd > 0.02 && ipd < 0.2 {
             let m = model
             Task { @MainActor in
                 m.applyMeasuredIpd(ipd)
                 m.ipdProbeFinished = true
             }
+        } else {
+            immersiveLog.error("IPD probe saw stereo views but the IPD was not plausible; ignoring it")
         }
         return true
     }

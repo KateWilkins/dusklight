@@ -3,6 +3,13 @@ import CompositorServices
 import Metal
 import simd
 import SwiftUI
+import os
+
+private let portalLog = Logger(subsystem: "dev.trantor.dusklight.vision", category: "Immersive")
+
+private func fmt(_ v: SIMD3<Float>) -> String {
+    String(format: "(%.3f, %.3f, %.3f)", v.x, v.y, v.z)
+}
 
 /// Head-Tracked 3D Portal ImmersiveSpace using CompositorServices (Option A: Kooima off-axis projection).
 /// Spawns a room-locked portal quad in front of where the user is looking on entry, transforms each eye's
@@ -13,6 +20,9 @@ struct PortalLayerConfiguration: CompositorLayerConfiguration {
         configuration.colorFormat = .rgba16Float
         configuration.depthFormat = .depth32Float
         configuration.layout = capabilities.supportedLayouts(options: []).contains(.layered) ? .layered : .dedicated
+        // The portal draws straight into the drawable without rasterization rate maps,
+        // so render at a uniform rate instead of relying on foveated maps being attached.
+        configuration.isFoveationEnabled = false
     }
 }
 
@@ -42,6 +52,16 @@ final class PortalShellRenderer {
     private var lastFpsPublish: CFTimeInterval = 0
     private var lastPublishedFps: Int = -1
 
+    // Diagnostics
+    private var loggedFirstFrame = false
+    private var loggedAnchorState: Bool?
+    private var loggedNoPipeline = false
+    private var loggedNoTexture = false
+    private var frameCounter = 0
+    /// Opaque fallback bound when the engine has not produced an eye texture yet, so the
+    /// portal glass (dark, with its glowing bezel) is still visible instead of nothing.
+    private var fallbackTexture: MTLTexture?
+
     private struct PortalUniforms {
         var viewProj0: simd_float4x4
         var viewProj1: simd_float4x4
@@ -58,11 +78,20 @@ final class PortalShellRenderer {
     }
 
     func start() {
-        Task {
-            if WorldTrackingProvider.isSupported {
-                try? await arSession.run([worldTracking])
+        portalLog.info("Portal renderer start; world tracking supported = \(WorldTrackingProvider.isSupported)")
+        Task { [arSession, worldTracking] in
+            guard WorldTrackingProvider.isSupported else {
+                portalLog.info("WorldTrackingProvider unsupported (simulator?): using seated fallback head pose")
+                return
+            }
+            do {
+                try await arSession.run([worldTracking])
+                portalLog.info("ARKitSession.run(worldTracking) succeeded")
+            } catch {
+                portalLog.error("ARKitSession.run(worldTracking) failed: \(String(describing: error), privacy: .public)")
             }
         }
+        makeFallbackTexture()
         let thread = Thread { [self] in
             self.renderLoop()
         }
@@ -156,7 +185,14 @@ final class PortalShellRenderer {
         }
         """
 
-        guard let lib = try? device.makeLibrary(source: shaderSrc, options: nil) else { return }
+        let lib: MTLLibrary
+        do {
+            lib = try device.makeLibrary(source: shaderSrc, options: nil)
+            portalLog.info("Portal shaders compiled")
+        } catch {
+            portalLog.error("Portal shader compile failed: \(String(describing: error), privacy: .public)")
+            return
+        }
 
         // CompositorServices uses reversed-Z depth [+1 near, 0 far].
         let dsd = MTLDepthStencilDescriptor()
@@ -170,14 +206,33 @@ final class PortalShellRenderer {
         pLayered.colorAttachments[0].pixelFormat = .rgba16Float
         pLayered.depthAttachmentPixelFormat = .depth32Float
         pLayered.inputPrimitiveTopology = .triangle
-        pipelineLayered = try? device.makeRenderPipelineState(descriptor: pLayered)
+        do {
+            pipelineLayered = try device.makeRenderPipelineState(descriptor: pLayered)
+        } catch {
+            portalLog.error("Layered portal pipeline failed: \(String(describing: error), privacy: .public)")
+        }
 
         let pDed = MTLRenderPipelineDescriptor()
         pDed.vertexFunction = lib.makeFunction(name: "portal_vs_dedicated")
         pDed.fragmentFunction = lib.makeFunction(name: "portal_fs")
         pDed.colorAttachments[0].pixelFormat = .rgba16Float
         pDed.depthAttachmentPixelFormat = .depth32Float
-        pipelineDedicated = try? device.makeRenderPipelineState(descriptor: pDed)
+        do {
+            pipelineDedicated = try device.makeRenderPipelineState(descriptor: pDed)
+        } catch {
+            portalLog.error("Dedicated portal pipeline failed: \(String(describing: error), privacy: .public)")
+        }
+        portalLog.info("Portal pipelines: layered=\(self.pipelineLayered != nil) dedicated=\(self.pipelineDedicated != nil)")
+    }
+
+    private func makeFallbackTexture() {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 1, height: 1, mipmapped: false)
+        d.usage = [.shaderRead]
+        d.storageMode = .shared
+        guard let t = device.makeTexture(descriptor: d) else { return }
+        var px: [UInt16] = [0x2C00, 0x3000, 0x3400, 0x3C00] // ~dark blue, alpha 1 (half floats)
+        t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &px, bytesPerRow: 8)
+        fallbackTexture = t
     }
 
     private func renderLoop() {
@@ -188,9 +243,11 @@ final class PortalShellRenderer {
             case .running:
                 autoreleasepool { renderFrame() }
             case .invalidated:
+                portalLog.info("Portal layer invalidated after \(self.frameCounter) frames")
                 (model.guest as? NativeDusklightGuest)?.clearPortalEyeParams()
                 return
             @unknown default:
+                portalLog.info("Portal layer unknown state after \(self.frameCounter) frames")
                 (model.guest as? NativeDusklightGuest)?.clearPortalEyeParams()
                 return
             }
@@ -218,6 +275,11 @@ final class PortalShellRenderer {
             ? worldTracking.queryDeviceAnchor(atTimestamp: presentationTime)
             : nil
         drawable.deviceAnchor = deviceAnchor
+        frameCounter += 1
+        if loggedAnchorState != (deviceAnchor != nil) {
+            loggedAnchorState = deviceAnchor != nil
+            portalLog.info("Portal deviceAnchor \(deviceAnchor != nil ? "available" : "nil", privacy: .public) at frame \(self.frameCounter); worldTracking.state = \(String(describing: self.worldTracking.state), privacy: .public)")
+        }
 
         let headFromWorld: simd_float4x4
         if let anchor = deviceAnchor {
@@ -316,8 +378,16 @@ final class PortalShellRenderer {
         if let h = nativeGuest?.bridgeHandle {
             dusk_vision_bridge_encode_consumer_wait(h, Unmanaged.passUnretained(commandBuffer).toOpaque())
         }
-        let leftTex = nativeGuest?.eyeTexture(0)
-        let rightTex = nativeGuest?.eyeTexture(1) ?? leftTex
+        var leftTex = nativeGuest?.eyeTexture(0)
+        var rightTex = nativeGuest?.eyeTexture(1) ?? leftTex
+        if leftTex == nil || rightTex == nil {
+            if !loggedNoTexture {
+                loggedNoTexture = true
+                portalLog.error("Portal eye texture missing (bridge \(nativeGuest?.bridgeHandle != nil)); drawing fallback glass")
+            }
+            leftTex = leftTex ?? fallbackTexture
+            rightTex = rightTex ?? leftTex
+        }
 
         var uniforms = PortalUniforms(
             viewProj0: viewProj[0],
@@ -327,6 +397,26 @@ final class PortalShellRenderer {
         )
 
         let isLayered = drawable.colorTextures.count == 1 && viewCount > 1
+        if !loggedFirstFrame {
+            loggedFirstFrame = true
+            let pp = portalPlacement.columns.3
+            let hp = headFromWorld.columns.3
+            let e0 = drawable.views.first.map { $0.transform.columns.3 } ?? SIMD4<Float>(0, 0, 0, 1)
+            portalLog.info("""
+            Portal first frame: layout=\(isLayered ? "layered" : "dedicated", privacy: .public) \
+            colorTextures=\(drawable.colorTextures.count) depthTextures=\(drawable.depthTextures.count) \
+            views=\(drawable.views.count) rateMaps=\(drawable.rasterizationRateMaps.count) \
+            pipelines layered=\(self.pipelineLayered != nil) dedicated=\(self.pipelineDedicated != nil) \
+            eyeTextures=\(leftTex != nil)/\(rightTex != nil) anchor=\(deviceAnchor != nil) \
+            head=\(fmt(SIMD3<Float>(hp.x, hp.y, hp.z)), privacy: .public) \
+            portal=\(fmt(SIMD3<Float>(pp.x, pp.y, pp.z)), privacy: .public) \
+            view0=\(fmt(SIMD3<Float>(e0.x, e0.y, e0.z)), privacy: .public)
+            """)
+        }
+        if (isLayered ? pipelineLayered : pipelineDedicated) == nil, !loggedNoPipeline {
+            loggedNoPipeline = true
+            portalLog.error("Portal has no render pipeline for this layout; nothing will be drawn")
+        }
         if isLayered, let pso = pipelineLayered, let leftTex, let rightTex {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.colorTextures[0]
@@ -341,6 +431,7 @@ final class PortalShellRenderer {
 
             if let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
                 enc.setRenderPipelineState(pso)
+                enc.setCullMode(.none)
                 if let depthState { enc.setDepthStencilState(depthState) }
                 let viewports = (0..<viewCount).map { drawable.views[$0].textureMap.viewport }
                 enc.setViewports(viewports)
@@ -365,6 +456,7 @@ final class PortalShellRenderer {
 
                 if let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
                     enc.setRenderPipelineState(pso)
+                    enc.setCullMode(.none)
                     if let depthState { enc.setDepthStencilState(depthState) }
                     enc.setViewport(drawable.views[i].textureMap.viewport)
                     enc.setVertexBytes(&uniforms, length: MemoryLayout<PortalUniforms>.stride, index: 0)
