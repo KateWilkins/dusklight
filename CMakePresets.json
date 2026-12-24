@@ -562,6 +562,180 @@
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "arm64-windows"
       }
+    },
+    {
+      "name": "visionos-simulator",
+      "displayName": "visionOS Simulator",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "inherits": [
+        "relwithdebinfo"
+      ],
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "ios.toolchain.cmake",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install",
+        "PLATFORM": "SIMULATOR_VISIONOS",
+        "DEPLOYMENT_TARGET": "26.0",
+        "ENABLE_BITCODE": {
+          "type": "BOOL",
+          "value": false
+        },
+        "ENABLE_ARC": {
+          "type": "BOOL",
+          "value": false
+        },
+        "ENABLE_VISIBILITY": {
+          "type": "BOOL",
+          "value": true
+        },
+        "Rust_CARGO_TARGET": "aarch64-apple-visionos-sim",
+        "BUILD_SHARED_LIBS": {
+          "type": "BOOL",
+          "value": false
+        },
+        "AURORA_DAWN_LINKAGE": "static",
+        "AURORA_SDL3_LINKAGE": "static",
+        "AURORA_NOD_LINKAGE": "static",
+        "CMAKE_DISABLE_FIND_PACKAGE_PkgConfig": {
+          "type": "BOOL",
+          "value": true
+        },
+        "CMAKE_IGNORE_PREFIX_PATH": "/opt/homebrew",
+        "DAWN_BUILD_PROTOBUF": {
+          "type": "BOOL",
+          "value": false
+        },
+        "TINT_BUILD_IR_BINARY": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_USE_GLFW": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_ENABLE_METAL": {
+          "type": "BOOL",
+          "value": true
+        },
+        "DAWN_ENABLE_VULKAN": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_ENABLE_OPENGLES": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_ENABLE_DESKTOP_GL": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_BUILD_TESTS": {
+          "type": "BOOL",
+          "value": false
+        },
+        "TINT_BUILD_TESTS": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_BUILD_SAMPLES": {
+          "type": "BOOL",
+          "value": false
+        }
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "hostOS": [
+            "macOS"
+          ]
+        }
+      }
+    },
+    {
+      "name": "visionos-device",
+      "displayName": "visionOS Device",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "inherits": [
+        "relwithdebinfo"
+      ],
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "ios.toolchain.cmake",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/install",
+        "PLATFORM": "VISIONOS",
+        "DEPLOYMENT_TARGET": "26.0",
+        "ENABLE_BITCODE": {
+          "type": "BOOL",
+          "value": false
+        },
+        "ENABLE_ARC": {
+          "type": "BOOL",
+          "value": false
+        },
+        "ENABLE_VISIBILITY": {
+          "type": "BOOL",
+          "value": true
+        },
+        "Rust_CARGO_TARGET": "aarch64-apple-visionos",
+        "BUILD_SHARED_LIBS": {
+          "type": "BOOL",
+          "value": false
+        },
+        "AURORA_DAWN_LINKAGE": "static",
+        "AURORA_SDL3_LINKAGE": "static",
+        "AURORA_NOD_LINKAGE": "static",
+        "CMAKE_DISABLE_FIND_PACKAGE_PkgConfig": {
+          "type": "BOOL",
+          "value": true
+        },
+        "CMAKE_IGNORE_PREFIX_PATH": "/opt/homebrew",
+        "DAWN_BUILD_PROTOBUF": {
+          "type": "BOOL",
+          "value": false
+        },
+        "TINT_BUILD_IR_BINARY": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_USE_GLFW": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_ENABLE_METAL": {
+          "type": "BOOL",
+          "value": true
+        },
+        "DAWN_ENABLE_VULKAN": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_ENABLE_OPENGLES": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_ENABLE_DESKTOP_GL": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_BUILD_TESTS": {
+          "type": "BOOL",
+          "value": false
+        },
+        "TINT_BUILD_TESTS": {
+          "type": "BOOL",
+          "value": false
+        },
+        "DAWN_BUILD_SAMPLES": {
+          "type": "BOOL",
+          "value": false
+        }
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "hostOS": [
+            "macOS"
+          ]
+        }
+      }
     }
   ],
   "buildPresets": [

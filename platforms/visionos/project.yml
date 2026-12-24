@@ -1,0 +1,59 @@
+name: DusklightVision
+options:
+  bundleIdPrefix: dev.trantor.dusklight
+  deploymentTarget:
+    visionOS: "26.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    SUPPORTED_PLATFORMS: "xros xrsimulator"
+    TARGETED_DEVICE_FAMILY: "7"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  DusklightVision:
+    type: application
+    platform: visionOS
+    sources:
+      - path: Sources
+    info:
+      path: Config/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.trantor.dusklight.vision
+        PRODUCT_NAME: DusklightVision
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    scheme:
+      testTargets:
+        - DusklightVisionTests
+        - DusklightVisionUITests
+
+  DusklightVisionTests:
+    type: bundle.unit-test
+    platform: visionOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: DusklightVision
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.trantor.dusklight.vision.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DusklightVision.app/DusklightVision"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  DusklightVisionUITests:
+    type: bundle.ui-testing
+    platform: visionOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: DusklightVision
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.trantor.dusklight.vision.uitests
+        TEST_TARGET_NAME: DusklightVision

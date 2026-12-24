@@ -1,0 +1,386 @@
+import Foundation
+import Observation
+import SwiftUI
+
+public enum SceneID {
+    public static let play = "play"
+    public static let portal = "portal"
+}
+
+public enum PlayMode: Equatable, Sendable {
+    case play
+    case settings
+    case mods
+    case discSetup
+}
+
+public enum Dimming: String, CaseIterable, Identifiable, Sendable {
+    case off
+    case semiDark
+    case dark
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .semiDark: return "Semi-Dark"
+        case .dark: return "Dark"
+        }
+    }
+
+    public var effect: SurroundingsEffect? {
+        switch self {
+        case .off: return nil
+        case .semiDark: return .semiDark
+        case .dark: return .dark
+        }
+    }
+}
+
+public enum RenderMode: String, CaseIterable, Identifiable, Sendable {
+    case window2D
+    case stereoWindow
+    case immersivePortal
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .window2D: return "2D Window"
+        case .stereoWindow: return "3D Window (Per-Eye)"
+        case .immersivePortal: return "3D Portal (Head-Tracked)"
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .window2D: return "2D"
+        case .stereoWindow: return "3D Window"
+        case .immersivePortal: return "3D Portal"
+        }
+    }
+
+    public var isStereo: Bool { self != .window2D }
+}
+
+public struct DiscInfo: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let fileName: String
+    public let format: String
+    public let region: String
+    public let fileSizeBytes: Int64
+    public let path: URL
+
+    public init(id: String = UUID().uuidString, fileName: String, format: String, region: String, fileSizeBytes: Int64, path: URL) {
+        self.id = id
+        self.fileName = fileName
+        self.format = format
+        self.region = region
+        self.fileSizeBytes = fileSizeBytes
+        self.path = path
+    }
+}
+
+public enum ModKind: String, Sendable {
+    case texturePack = "Texture Pack"
+    case assetOverlay = "Asset / Audio Mod"
+    case luauScript = "Luau Script Mod"
+    case bundledCodeMod = "Bundled Code Mod"
+}
+
+public struct ModEntry: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let version: String
+    public let author: String
+    public let description: String
+    public let kind: ModKind
+    public var enabled: Bool
+    public let path: URL?
+
+    public init(
+        id: String,
+        name: String,
+        version: String,
+        author: String,
+        description: String,
+        kind: ModKind,
+        enabled: Bool,
+        path: URL? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.version = version
+        self.author = author
+        self.description = description
+        self.kind = kind
+        self.enabled = enabled
+        self.path = path
+    }
+}
+
+/// Bridge protocol between the SwiftUI shell and the Dusklight C++ engine.
+/// Unit tests and simulator UI tests inject MockDusklightGuest so no disc image is required.
+public protocol DusklightEngineGuest: AnyObject {
+    var pauseCount: Int { get }
+    var resumeCount: Int { get }
+    var screenshotCount: Int { get }
+    var quitCount: Int { get }
+    func pause()
+    func resume()
+    func takeScreenshot(spatial: Bool)
+    func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, flatHud: Bool)
+    func applyMods(_ mods: [ModEntry])
+    func requestQuit()
+}
+
+public final class MockDusklightGuest: DusklightEngineGuest {
+    public private(set) var pauseCount = 0
+    public private(set) var resumeCount = 0
+    public private(set) var screenshotCount = 0
+    public private(set) var spatialScreenshotCount = 0
+    public private(set) var quitCount = 0
+    public private(set) var lastRenderMode: RenderMode = .window2D
+    public private(set) var lastStereoDepth: Double = 0.5
+    public private(set) var lastFlatHud: Bool = true
+    public private(set) var appliedMods: [ModEntry] = []
+
+    public init() {}
+
+    public func pause() { pauseCount += 1 }
+    public func resume() { resumeCount += 1 }
+    public func takeScreenshot(spatial: Bool) {
+        screenshotCount += 1
+        if spatial { spatialScreenshotCount += 1 }
+    }
+    public func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, flatHud: Bool) {
+        lastRenderMode = mode
+        lastStereoDepth = stereoDepth
+        lastFlatHud = flatHud
+    }
+    public func applyMods(_ mods: [ModEntry]) {
+        appliedMods = mods
+    }
+    public func requestQuit() { quitCount += 1 }
+}
+
+@Observable
+public final class PlayerModel {
+    public let guest: DusklightEngineGuest
+
+    public var mode: PlayMode = .play
+    public var gameRunning: Bool = true
+    public var userPaused: Bool = false
+
+    public var dimming: Dimming = .off
+    public var curved: Bool = false
+    public var curveAmount: Double = 0.45
+
+    public var renderMode: RenderMode = .window2D {
+        didSet {
+            if renderMode != oldValue {
+                if renderMode.isStereo {
+                    lastStereoMode = renderMode
+                }
+                guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud)
+            }
+        }
+    }
+
+    public private(set) var lastStereoMode: RenderMode = .stereoWindow
+
+    public var stereoDepth: Double = 0.55 {
+        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud) }
+    }
+
+    public var flatHud: Bool = true {
+        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud) }
+    }
+
+    public var showFps: Bool = true
+    public var fps: Double = 60.0
+    public var pictureAspect: Double = 16.0 / 9.0
+
+    public var discInfo: DiscInfo?
+    public var mods: [ModEntry]
+    public var statusToast: String?
+
+    public var stereoEnabled: Bool {
+        get { renderMode.isStereo }
+        set {
+            if newValue {
+                renderMode = lastStereoMode
+            } else {
+                renderMode = .window2D
+            }
+        }
+    }
+
+    public var settingsPresented: Bool {
+        get { mode == .settings }
+        set { mode = newValue ? .settings : .play }
+    }
+
+    public var modsPresented: Bool {
+        get { mode == .mods }
+        set { mode = newValue ? .mods : .play }
+    }
+
+    public var discSetupPresented: Bool {
+        get { mode == .discSetup }
+        set { mode = newValue ? .discSetup : .play }
+    }
+
+    /// Deterministic summary string used by simulator UI tests (mirrors nxnative-avp VisionShellUITests).
+    public var guestStateSummary: String {
+        let state = userPaused ? "paused" : "running"
+        return "\(state) · pauses \(guest.pauseCount) · resumes \(guest.resumeCount) · mode \(renderMode.rawValue)"
+    }
+
+    public init(guest: DusklightEngineGuest = MockDusklightGuest(), initialMods: [ModEntry]? = nil) {
+        self.guest = guest
+        self.mods = initialMods ?? Self.defaultSampleMods()
+        self.guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud)
+        self.guest.applyMods(self.mods)
+    }
+
+    public func togglePause() {
+        if userPaused {
+            userPaused = false
+            guest.resume()
+        } else {
+            userPaused = true
+            guest.pause()
+        }
+    }
+
+    public func toggleStereo() {
+        stereoEnabled.toggle()
+    }
+
+    public func takeScreenshot() {
+        guest.takeScreenshot(spatial: stereoEnabled)
+        statusToast = stereoEnabled ? "Saved Spatial Photo" : "Saved 2D Screenshot"
+    }
+
+    public func openSettings() {
+        mode = .settings
+    }
+
+    public func openMods() {
+        mode = .mods
+    }
+
+    public func openDiscSetup() {
+        mode = .discSetup
+    }
+
+    public func closeSheet() {
+        mode = .play
+    }
+
+    public func setModEnabled(id: String, enabled: Bool) {
+        guard let idx = mods.firstIndex(where: { $0.id == id }) else { return }
+        mods[idx].enabled = enabled
+        guest.applyMods(mods)
+    }
+
+    public func moveMods(from offsets: IndexSet, to destination: Int) {
+        mods.move(fromOffsets: offsets, toOffset: destination)
+        guest.applyMods(mods)
+    }
+
+    public func importMod(from url: URL) throws -> ModEntry {
+        let ext = url.pathExtension.lowercased()
+        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        guard ext == "dusk" || isDir else {
+            throw NSError(domain: "DusklightVision", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Select a .dusk archive or a mod folder containing mod.json."
+            ])
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        let entry = ModEntry(
+            id: "user.\(name.lowercased().replacingOccurrences(of: " ", with: "_"))",
+            name: name,
+            version: "1.0.0",
+            author: "User Imported",
+            description: "Imported from \(url.lastPathComponent)",
+            kind: .texturePack,
+            enabled: true,
+            path: url
+        )
+        mods.removeAll { $0.id == entry.id }
+        mods.insert(entry, at: 0)
+        guest.applyMods(mods)
+        statusToast = "Imported mod: \(name)"
+        return entry
+    }
+
+    public func importDisc(from url: URL) throws -> DiscInfo {
+        let ext = url.pathExtension.lowercased()
+        guard ext == "iso" || ext == "rvz" || ext == "gcm" else {
+            throw NSError(domain: "DusklightVision", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Unsupported disc format .\(ext). Supply your own GameCube/Wii .iso or .rvz dump."
+            ])
+        }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+        let info = DiscInfo(
+            fileName: url.lastPathComponent,
+            format: ext.uppercased(),
+            region: "Auto-Detect (GC/Wii)",
+            fileSizeBytes: size,
+            path: url
+        )
+        discInfo = info
+        statusToast = "Disc ready: \(info.fileName)"
+        return info
+    }
+
+    public func quitGame() {
+        guest.requestQuit()
+        gameRunning = false
+        mode = .play
+    }
+
+    public static func defaultSampleMods() -> [ModEntry] {
+        [
+            ModEntry(
+                id: "dev.twilitrealm.hd_textures",
+                name: "Twilight Princess HD Textures",
+                version: "1.0.0",
+                author: "Community Pack",
+                description: "Hash-matched Aurora texture replacements (runtime importable).",
+                kind: .texturePack,
+                enabled: true
+            ),
+            ModEntry(
+                id: "dev.twilitrealm.luau",
+                name: "Luau Script Runtime",
+                version: "1.0.0",
+                author: "Twilit Realm",
+                description: "Runtime Luau scripting support for cross-platform mods.",
+                kind: .luauScript,
+                enabled: true
+            ),
+            ModEntry(
+                id: "dev.twilitrealm.ao_mod",
+                name: "Ambient Occlusion (GTAO)",
+                version: "1.0.0",
+                author: "Twilit Realm",
+                description: "Bundled signed code mod (DUSK_HAS_PREPATCH).",
+                kind: .bundledCodeMod,
+                enabled: false
+            ),
+            ModEntry(
+                id: "dev.twilitrealm.cosmetics",
+                name: "Cosmetics",
+                version: "1.0.0",
+                author: "Twilit Realm",
+                description: "Bundled signed tunic & equipment cosmetics.",
+                kind: .bundledCodeMod,
+                enabled: false
+            )
+        ]
+    }
+}
