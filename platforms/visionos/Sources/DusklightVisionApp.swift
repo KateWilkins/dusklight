@@ -396,6 +396,12 @@ private struct PortalActivePlaceholder: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
+                if let status = model.portalRenderStatus {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("portal.status")
+                }
                 Button("Exit 3D Portal") {
                     model.renderMode = .stereoWindow
                 }

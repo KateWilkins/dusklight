@@ -11,6 +11,40 @@ private func fmt(_ v: SIMD3<Float>) -> String {
     String(format: "(%.3f, %.3f, %.3f)", v.x, v.y, v.z)
 }
 
+/// Manages room-locking the 3D Portal in front of the user's gaze.
+/// On real Vision Pro hardware (`worldTrackingSupported == true`), never permanently locks
+/// to the fallback origin before a live `DeviceAnchor` arrives.
+struct PortalPlacementLock {
+    private(set) var lockedPlacement: simd_float4x4?
+
+    static var fallbackHeadPose: simd_float4x4 {
+        var m = matrix_identity_float4x4
+        m.columns.3 = SIMD4<Float>(0, 1.40, 0, 1)
+        return m
+    }
+
+    mutating func resolve(
+        deviceTransform: simd_float4x4?,
+        worldTrackingSupported: Bool,
+        distance: Float = PortalShellRenderer.portalSpawnDistance,
+        verticalDrop: Float = PortalShellRenderer.portalVerticalDrop
+    ) -> (headPose: simd_float4x4, portalPlacement: simd_float4x4) {
+        let headPose = deviceTransform ?? Self.fallbackHeadPose
+        if let locked = lockedPlacement {
+            return (headPose, locked)
+        }
+        let placement = PortalProjectionMath.placementInFront(
+            of: headPose,
+            distance: distance,
+            verticalDrop: verticalDrop
+        )
+        if deviceTransform != nil || !worldTrackingSupported {
+            lockedPlacement = placement
+        }
+        return (headPose, placement)
+    }
+}
+
 /// Head-Tracked 3D Portal ImmersiveSpace using CompositorServices (Option A: Kooima off-axis projection).
 /// Spawns a room-locked portal quad in front of where the user is looking on entry, transforms each eye's
 /// live room-space position into portal-local coordinates, computes Kooima off-axis eye parameters for
@@ -33,6 +67,167 @@ final class PortalShellRenderer {
     static let portalSpawnDistance: Float = 1.45
     static let portalVerticalDrop: Float = 0.06
 
+    struct Pipelines {
+        let layered: MTLRenderPipelineState
+        let dedicated: MTLRenderPipelineState
+        let depthState: MTLDepthStencilState
+        let usesVertexAmplification: Bool
+    }
+
+    static let portalShaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct PortalUniforms {
+        float4x4 viewProj0;
+        float4x4 viewProj1;
+        float4x4 portalModel;
+        float4 portalHalfSizeAndEye;
+    };
+
+    struct VOut {
+        float4 position [[position]];
+        float2 uv [[user(uv)]];
+        uint eye [[user(eye)]] [[flat]];
+    };
+
+    struct VOutLayered {
+        float4 position [[position]];
+        float2 uv [[user(uv)]];
+        uint eye [[user(eye)]] [[flat]];
+        uint layer [[render_target_array_index]];
+        uint viewport [[viewport_array_index]];
+    };
+
+    struct FIn {
+        float2 uv [[user(uv)]];
+        uint eye [[user(eye)]] [[flat]];
+    };
+
+    constant float2 kQuadPos[6] = {
+        float2(-1, -1), float2( 1, -1), float2( 1,  1),
+        float2(-1, -1), float2( 1,  1), float2(-1,  1)
+    };
+    constant float2 kQuadUV[6] = {
+        float2(0, 1), float2(1, 1), float2(1, 0),
+        float2(0, 1), float2(1, 0), float2(0, 0)
+    };
+
+    vertex VOut portal_vs_layered_amp(uint vid [[vertex_id]],
+                                      ushort ampId [[amplification_id]],
+                                      constant PortalUniforms& u [[buffer(0)]]) {
+        VOut out;
+        float2 q = kQuadPos[vid];
+        float hw = u.portalHalfSizeAndEye.x;
+        float hh = u.portalHalfSizeAndEye.y;
+        float4 localPos = float4(q.x * hw, q.y * hh, 0.0, 1.0);
+        float4 worldPos = u.portalModel * localPos;
+        float4x4 vp = (ampId == 0) ? u.viewProj0 : u.viewProj1;
+        out.position = vp * worldPos;
+        out.uv = kQuadUV[vid];
+        out.eye = uint(ampId);
+        return out;
+    }
+
+    vertex VOutLayered portal_vs_layered_inst(uint vid [[vertex_id]],
+                                              uint iid [[instance_id]],
+                                              constant PortalUniforms& u [[buffer(0)]]) {
+        VOutLayered out;
+        float2 q = kQuadPos[vid];
+        float hw = u.portalHalfSizeAndEye.x;
+        float hh = u.portalHalfSizeAndEye.y;
+        float4 localPos = float4(q.x * hw, q.y * hh, 0.0, 1.0);
+        float4 worldPos = u.portalModel * localPos;
+        float4x4 vp = (iid == 0) ? u.viewProj0 : u.viewProj1;
+        out.position = vp * worldPos;
+        out.uv = kQuadUV[vid];
+        out.eye = iid;
+        out.layer = iid;
+        out.viewport = iid;
+        return out;
+    }
+
+    vertex VOut portal_vs_dedicated(uint vid [[vertex_id]],
+                                    constant PortalUniforms& u [[buffer(0)]]) {
+        VOut out;
+        float2 q = kQuadPos[vid];
+        float hw = u.portalHalfSizeAndEye.x;
+        float hh = u.portalHalfSizeAndEye.y;
+        uint eye = uint(u.portalHalfSizeAndEye.z);
+        float4 localPos = float4(q.x * hw, q.y * hh, 0.0, 1.0);
+        float4 worldPos = u.portalModel * localPos;
+        float4x4 vp = (eye == 0) ? u.viewProj0 : u.viewProj1;
+        out.position = vp * worldPos;
+        out.uv = kQuadUV[vid];
+        out.eye = eye;
+        return out;
+    }
+
+    fragment float4 portal_fs(FIn in [[stage_in]],
+                              texture2d<float> leftTex [[texture(0)]],
+                              texture2d<float> rightTex [[texture(1)]]) {
+        constexpr sampler s(mag_filter::linear, min_filter::linear);
+        float2 uv = in.uv;
+        float edgeX = min(uv.x, 1.0 - uv.x);
+        float edgeY = min(uv.y, 1.0 - uv.y);
+        float border = min(edgeX * 1.777, edgeY);
+        if (border < 0.012) {
+            // Glowing twilight portal glass bezel (premultiplied alpha for .mixed passthrough)
+            float a = 0.95;
+            return float4(float3(0.18, 0.85, 0.82) * a, a);
+        }
+        float4 col = (in.eye == 0) ? leftTex.sample(s, uv) : rightTex.sample(s, uv);
+        return float4(col.rgb, 1.0);
+    }
+    """
+
+    static func makePipelines(device: MTLDevice) throws -> Pipelines {
+        let lib = try device.makeLibrary(source: portalShaderSource, options: nil)
+        guard let fs = lib.makeFunction(name: "portal_fs"),
+              let vsDed = lib.makeFunction(name: "portal_vs_dedicated") else {
+            throw NSError(domain: "DusklightPortal", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Missing portal Metal shader entry points"
+            ])
+        }
+
+        // CompositorServices uses reversed-Z depth [+1 near, 0 far].
+        let dsd = MTLDepthStencilDescriptor()
+        dsd.depthCompareFunction = .greaterEqual
+        dsd.isDepthWriteEnabled = true
+        guard let depthState = device.makeDepthStencilState(descriptor: dsd) else {
+            throw NSError(domain: "DusklightPortal", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to create portal depth stencil state"
+            ])
+        }
+
+        let useAmp = device.supportsVertexAmplificationCount(2)
+        let pLayered = MTLRenderPipelineDescriptor()
+        pLayered.vertexFunction = lib.makeFunction(name: useAmp ? "portal_vs_layered_amp" : "portal_vs_layered_inst")
+        pLayered.fragmentFunction = fs
+        pLayered.colorAttachments[0].pixelFormat = .rgba16Float
+        pLayered.depthAttachmentPixelFormat = .depth32Float
+        if useAmp {
+            pLayered.maxVertexAmplificationCount = 2
+        } else {
+            pLayered.inputPrimitiveTopology = .triangle
+        }
+        let layeredPSO = try device.makeRenderPipelineState(descriptor: pLayered)
+
+        let pDed = MTLRenderPipelineDescriptor()
+        pDed.vertexFunction = vsDed
+        pDed.fragmentFunction = fs
+        pDed.colorAttachments[0].pixelFormat = .rgba16Float
+        pDed.depthAttachmentPixelFormat = .depth32Float
+        let dedicatedPSO = try device.makeRenderPipelineState(descriptor: pDed)
+
+        return Pipelines(
+            layered: layeredPSO,
+            dedicated: dedicatedPSO,
+            depthState: depthState,
+            usesVertexAmplification: useAmp
+        )
+    }
+
     private let layerRenderer: LayerRenderer
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
@@ -41,16 +236,15 @@ final class PortalShellRenderer {
     private let arSession = ARKitSession()
     private let worldTracking = WorldTrackingProvider()
 
-    private var pipelineLayered: MTLRenderPipelineState?
-    private var pipelineDedicated: MTLRenderPipelineState?
-    private var depthState: MTLDepthStencilState?
+    private var pipelines: Pipelines?
+    private var pipelineError: String?
 
     // Room-locked portal transform; captured on first live DeviceAnchor (or simulator fallback).
-    private var lockedPortalPlacement: simd_float4x4?
-    private var framesWithoutAnchor: Int = 0
+    private var placementLock = PortalPlacementLock()
     private var reportedIpd = false
     private var lastFpsPublish: CFTimeInterval = 0
     private var lastPublishedFps: Int = -1
+    private var lastPublishedStatus: String?
 
     // Diagnostics
     private var loggedFirstFrame = false
@@ -79,6 +273,11 @@ final class PortalShellRenderer {
 
     func start() {
         portalLog.info("Portal renderer start; world tracking supported = \(WorldTrackingProvider.isSupported)")
+        if let pipelineError {
+            publishStatus("Pipeline error: \(pipelineError)")
+        } else {
+            publishStatus("Starting portal renderer…")
+        }
         Task { [arSession, worldTracking] in
             guard WorldTrackingProvider.isSupported else {
                 portalLog.info("WorldTrackingProvider unsupported (simulator?): using seated fallback head pose")
@@ -99,130 +298,25 @@ final class PortalShellRenderer {
         thread.start()
     }
 
+    private func publishStatus(_ status: String?) {
+        guard status != lastPublishedStatus else { return }
+        lastPublishedStatus = status
+        let m = model
+        Task { @MainActor in
+            m.portalRenderStatus = status
+        }
+    }
+
     private func setupPipelines() {
-        let shaderSrc = """
-        #include <metal_stdlib>
-        using namespace metal;
-
-        struct PortalUniforms {
-            float4x4 viewProj0;
-            float4x4 viewProj1;
-            float4x4 portalModel;
-            float4 portalHalfSizeAndEye;
-        };
-
-        struct VOut {
-            float4 position [[position]];
-            float2 uv;
-            uint eye [[flat]];
-        };
-
-        struct VOutLayered {
-            float4 position [[position]];
-            float2 uv;
-            uint eye [[flat]];
-            uint layer [[render_target_array_index]];
-            uint viewport [[viewport_array_index]];
-        };
-
-        constant float2 kQuadPos[6] = {
-            float2(-1, -1), float2( 1, -1), float2( 1,  1),
-            float2(-1, -1), float2( 1,  1), float2(-1,  1)
-        };
-        constant float2 kQuadUV[6] = {
-            float2(0, 1), float2(1, 1), float2(1, 0),
-            float2(0, 1), float2(1, 0), float2(0, 0)
-        };
-
-        vertex VOutLayered portal_vs_layered(uint vid [[vertex_id]],
-                                             uint iid [[instance_id]],
-                                             constant PortalUniforms& u [[buffer(0)]]) {
-            VOutLayered out;
-            float2 q = kQuadPos[vid];
-            float hw = u.portalHalfSizeAndEye.x;
-            float hh = u.portalHalfSizeAndEye.y;
-            float4 localPos = float4(q.x * hw, q.y * hh, 0.0, 1.0);
-            float4 worldPos = u.portalModel * localPos;
-            float4x4 vp = (iid == 0) ? u.viewProj0 : u.viewProj1;
-            out.position = vp * worldPos;
-            out.uv = kQuadUV[vid];
-            out.eye = iid;
-            out.layer = iid;
-            out.viewport = iid;
-            return out;
-        }
-
-        vertex VOut portal_vs_dedicated(uint vid [[vertex_id]],
-                                        constant PortalUniforms& u [[buffer(0)]]) {
-            VOut out;
-            float2 q = kQuadPos[vid];
-            float hw = u.portalHalfSizeAndEye.x;
-            float hh = u.portalHalfSizeAndEye.y;
-            uint eye = uint(u.portalHalfSizeAndEye.z);
-            float4 localPos = float4(q.x * hw, q.y * hh, 0.0, 1.0);
-            float4 worldPos = u.portalModel * localPos;
-            float4x4 vp = (eye == 0) ? u.viewProj0 : u.viewProj1;
-            out.position = vp * worldPos;
-            out.uv = kQuadUV[vid];
-            out.eye = eye;
-            return out;
-        }
-
-        fragment float4 portal_fs(float2 uv [[stage_in]],
-                                  uint eye [[flat]],
-                                  texture2d<float> leftTex [[texture(0)]],
-                                  texture2d<float> rightTex [[texture(1)]]) {
-            constexpr sampler s(mag_filter::linear, min_filter::linear);
-            float edgeX = min(uv.x, 1.0 - uv.x);
-            float edgeY = min(uv.y, 1.0 - uv.y);
-            float border = min(edgeX * 1.777, edgeY);
-            if (border < 0.012) {
-                // Glowing twilight portal glass bezel
-                return float4(0.18, 0.85, 0.82, 0.95);
-            }
-            float4 col = (eye == 0) ? leftTex.sample(s, uv) : rightTex.sample(s, uv);
-            return float4(col.rgb, 1.0);
-        }
-        """
-
-        let lib: MTLLibrary
         do {
-            lib = try device.makeLibrary(source: shaderSrc, options: nil)
-            portalLog.info("Portal shaders compiled")
+            let built = try Self.makePipelines(device: device)
+            pipelines = built
+            pipelineError = nil
+            portalLog.info("Portal pipelines compiled (vertexAmplification=\(built.usesVertexAmplification))")
         } catch {
-            portalLog.error("Portal shader compile failed: \(String(describing: error), privacy: .public)")
-            return
+            pipelineError = error.localizedDescription
+            portalLog.error("Portal pipeline setup failed: \(String(describing: error), privacy: .public)")
         }
-
-        // CompositorServices uses reversed-Z depth [+1 near, 0 far].
-        let dsd = MTLDepthStencilDescriptor()
-        dsd.depthCompareFunction = .greaterEqual
-        dsd.isDepthWriteEnabled = true
-        depthState = device.makeDepthStencilState(descriptor: dsd)
-
-        let pLayered = MTLRenderPipelineDescriptor()
-        pLayered.vertexFunction = lib.makeFunction(name: "portal_vs_layered")
-        pLayered.fragmentFunction = lib.makeFunction(name: "portal_fs")
-        pLayered.colorAttachments[0].pixelFormat = .rgba16Float
-        pLayered.depthAttachmentPixelFormat = .depth32Float
-        pLayered.inputPrimitiveTopology = .triangle
-        do {
-            pipelineLayered = try device.makeRenderPipelineState(descriptor: pLayered)
-        } catch {
-            portalLog.error("Layered portal pipeline failed: \(String(describing: error), privacy: .public)")
-        }
-
-        let pDed = MTLRenderPipelineDescriptor()
-        pDed.vertexFunction = lib.makeFunction(name: "portal_vs_dedicated")
-        pDed.fragmentFunction = lib.makeFunction(name: "portal_fs")
-        pDed.colorAttachments[0].pixelFormat = .rgba16Float
-        pDed.depthAttachmentPixelFormat = .depth32Float
-        do {
-            pipelineDedicated = try device.makeRenderPipelineState(descriptor: pDed)
-        } catch {
-            portalLog.error("Dedicated portal pipeline failed: \(String(describing: error), privacy: .public)")
-        }
-        portalLog.info("Portal pipelines: layered=\(self.pipelineLayered != nil) dedicated=\(self.pipelineDedicated != nil)")
     }
 
     private func makeFallbackTexture() {
@@ -244,10 +338,12 @@ final class PortalShellRenderer {
                 autoreleasepool { renderFrame() }
             case .invalidated:
                 portalLog.info("Portal layer invalidated after \(self.frameCounter) frames")
+                publishStatus(nil)
                 (model.guest as? NativeDusklightGuest)?.clearPortalEyeParams()
                 return
             @unknown default:
                 portalLog.info("Portal layer unknown state after \(self.frameCounter) frames")
+                publishStatus(nil)
                 (model.guest as? NativeDusklightGuest)?.clearPortalEyeParams()
                 return
             }
@@ -281,40 +377,12 @@ final class PortalShellRenderer {
             portalLog.info("Portal deviceAnchor \(deviceAnchor != nil ? "available" : "nil", privacy: .public) at frame \(self.frameCounter); worldTracking.state = \(String(describing: self.worldTracking.state), privacy: .public)")
         }
 
-        let headFromWorld: simd_float4x4
-        if let anchor = deviceAnchor {
-            headFromWorld = anchor.originFromAnchorTransform
-        } else {
-            var fallback = matrix_identity_float4x4
-            fallback.columns.3 = SIMD4<Float>(0, 1.40, 0, 1)
-            headFromWorld = fallback
-        }
-
-        // Lock portal placement in front of the user's gaze on the first live DeviceAnchor
-        // (or fall back after a short wait in the Simulator where WorldTrackingProvider is unsupported).
-        let portalPlacement: simd_float4x4
-        if let locked = lockedPortalPlacement {
-            portalPlacement = locked
-        } else if deviceAnchor != nil {
-            let p = PortalProjectionMath.placementInFront(
-                of: headFromWorld,
-                distance: Self.portalSpawnDistance,
-                verticalDrop: Self.portalVerticalDrop
-            )
-            lockedPortalPlacement = p
-            portalPlacement = p
-        } else {
-            framesWithoutAnchor += 1
-            let p = PortalProjectionMath.placementInFront(
-                of: headFromWorld,
-                distance: Self.portalSpawnDistance,
-                verticalDrop: Self.portalVerticalDrop
-            )
-            if !WorldTrackingProvider.isSupported || framesWithoutAnchor >= 30 {
-                lockedPortalPlacement = p
-            }
-            portalPlacement = p
-        }
+        let resolved = placementLock.resolve(
+            deviceTransform: deviceAnchor?.originFromAnchorTransform,
+            worldTrackingSupported: WorldTrackingProvider.isSupported
+        )
+        let headFromWorld = resolved.headPose
+        let portalPlacement = resolved.portalPlacement
 
         // The portal's per-eye views carry the headset's real eye separation; cache it once
         // per run so 3D Window uses the same IPD without needing its own probe.
@@ -406,66 +474,84 @@ final class PortalShellRenderer {
             Portal first frame: layout=\(isLayered ? "layered" : "dedicated", privacy: .public) \
             colorTextures=\(drawable.colorTextures.count) depthTextures=\(drawable.depthTextures.count) \
             views=\(drawable.views.count) rateMaps=\(drawable.rasterizationRateMaps.count) \
-            pipelines layered=\(self.pipelineLayered != nil) dedicated=\(self.pipelineDedicated != nil) \
+            pipelines=\(self.pipelines != nil) amp=\(self.pipelines?.usesVertexAmplification ?? false) \
             eyeTextures=\(leftTex != nil)/\(rightTex != nil) anchor=\(deviceAnchor != nil) \
             head=\(fmt(SIMD3<Float>(hp.x, hp.y, hp.z)), privacy: .public) \
             portal=\(fmt(SIMD3<Float>(pp.x, pp.y, pp.z)), privacy: .public) \
             view0=\(fmt(SIMD3<Float>(e0.x, e0.y, e0.z)), privacy: .public)
             """)
         }
-        if (isLayered ? pipelineLayered : pipelineDedicated) == nil, !loggedNoPipeline {
-            loggedNoPipeline = true
-            portalLog.error("Portal has no render pipeline for this layout; nothing will be drawn")
-        }
-        if isLayered, let pso = pipelineLayered, let leftTex, let rightTex {
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = drawable.colorTextures[0]
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].storeAction = .store
-            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            pass.depthAttachment.texture = drawable.depthTextures[0]
-            pass.depthAttachment.loadAction = .clear
-            pass.depthAttachment.storeAction = .dontCare
-            pass.depthAttachment.clearDepth = 0.0
-            pass.renderTargetArrayLength = viewCount
 
-            if let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
-                enc.setRenderPipelineState(pso)
-                enc.setCullMode(.none)
-                if let depthState { enc.setDepthStencilState(depthState) }
-                let viewports = (0..<viewCount).map { drawable.views[$0].textureMap.viewport }
-                enc.setViewports(viewports)
-                enc.setVertexBytes(&uniforms, length: MemoryLayout<PortalUniforms>.stride, index: 0)
-                enc.setFragmentTexture(leftTex, index: 0)
-                enc.setFragmentTexture(rightTex, index: 1)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: viewCount)
-                enc.endEncoding()
-            }
-        } else if let pso = pipelineDedicated, let leftTex, let rightTex {
-            for i in 0..<min(drawable.colorTextures.count, viewCount) {
-                uniforms.portalHalfSizeAndEye.z = Float(i)
+        if let pipelines, let leftTex, let rightTex {
+            let layoutLabel = isLayered ? "Layered" : "Dedicated"
+            let trackingLabel = deviceAnchor != nil ? "head-tracked" : (WorldTrackingProvider.isSupported ? "waiting for tracking" : "simulator")
+            publishStatus("\(layoutLabel) · \(trackingLabel)")
+
+            if isLayered {
                 let pass = MTLRenderPassDescriptor()
-                pass.colorAttachments[0].texture = drawable.colorTextures[i]
+                pass.colorAttachments[0].texture = drawable.colorTextures[0]
                 pass.colorAttachments[0].loadAction = .clear
                 pass.colorAttachments[0].storeAction = .store
                 pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-                pass.depthAttachment.texture = drawable.depthTextures[i]
+                pass.depthAttachment.texture = drawable.depthTextures[0]
                 pass.depthAttachment.loadAction = .clear
-                pass.depthAttachment.storeAction = .dontCare
+                pass.depthAttachment.storeAction = .store
                 pass.depthAttachment.clearDepth = 0.0
+                pass.renderTargetArrayLength = viewCount
 
                 if let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
-                    enc.setRenderPipelineState(pso)
+                    enc.setRenderPipelineState(pipelines.layered)
                     enc.setCullMode(.none)
-                    if let depthState { enc.setDepthStencilState(depthState) }
-                    enc.setViewport(drawable.views[i].textureMap.viewport)
+                    enc.setDepthStencilState(pipelines.depthState)
+                    let viewports = (0..<viewCount).map { drawable.views[$0].textureMap.viewport }
+                    enc.setViewports(viewports)
                     enc.setVertexBytes(&uniforms, length: MemoryLayout<PortalUniforms>.stride, index: 0)
                     enc.setFragmentTexture(leftTex, index: 0)
                     enc.setFragmentTexture(rightTex, index: 1)
-                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                    if pipelines.usesVertexAmplification {
+                        var viewMappings = (0..<viewCount).map { i in
+                            MTLVertexAmplificationViewMapping(
+                                viewportArrayIndexOffset: UInt32(i),
+                                renderTargetArrayIndexOffset: UInt32(drawable.views[i].textureMap.sliceIndex)
+                            )
+                        }
+                        enc.setVertexAmplificationCount(viewCount, viewMappings: &viewMappings)
+                        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                    } else {
+                        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: viewCount)
+                    }
                     enc.endEncoding()
                 }
+            } else {
+                for i in 0..<min(drawable.colorTextures.count, viewCount) {
+                    uniforms.portalHalfSizeAndEye.z = Float(i)
+                    let pass = MTLRenderPassDescriptor()
+                    pass.colorAttachments[0].texture = drawable.colorTextures[i]
+                    pass.colorAttachments[0].loadAction = .clear
+                    pass.colorAttachments[0].storeAction = .store
+                    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+                    pass.depthAttachment.texture = drawable.depthTextures[i]
+                    pass.depthAttachment.loadAction = .clear
+                    pass.depthAttachment.storeAction = .store
+                    pass.depthAttachment.clearDepth = 0.0
+
+                    if let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
+                        enc.setRenderPipelineState(pipelines.dedicated)
+                        enc.setCullMode(.none)
+                        enc.setDepthStencilState(pipelines.depthState)
+                        enc.setViewport(drawable.views[i].textureMap.viewport)
+                        enc.setVertexBytes(&uniforms, length: MemoryLayout<PortalUniforms>.stride, index: 0)
+                        enc.setFragmentTexture(leftTex, index: 0)
+                        enc.setFragmentTexture(rightTex, index: 1)
+                        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                        enc.endEncoding()
+                    }
+                }
             }
+        } else if !loggedNoPipeline {
+            loggedNoPipeline = true
+            portalLog.error("Portal has no render pipeline; nothing will be drawn")
+            publishStatus("Pipeline error: \(pipelineError ?? "unavailable")")
         }
 
         drawable.encodePresent(commandBuffer: commandBuffer)

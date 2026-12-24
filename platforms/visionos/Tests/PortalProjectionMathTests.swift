@@ -1,4 +1,5 @@
 import XCTest
+import Metal
 import simd
 @testable import DusklightVision
 
@@ -116,5 +117,52 @@ final class PortalProjectionMathTests: XCTestCase {
         XCTAssertEqual(kL.halfWidth, 64.0, accuracy: 1e-3)
         XCTAssertEqual(kL.halfHeight, 36.0, accuracy: 1e-3)
         XCTAssertEqual(kL.refDistance, 145.0, accuracy: 1e-3)
+    }
+
+    func testPortalMetalShadersAndPipelinesCompile() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal device available")
+        }
+        let pipelines = try PortalShellRenderer.makePipelines(device: device)
+        XCTAssertNotNil(pipelines.layered)
+        XCTAssertNotNil(pipelines.dedicated)
+        XCTAssertNotNil(pipelines.depthState)
+    }
+
+    func testPortalPlacementLockWaitsForLiveAnchorWhenWorldTrackingSupported() {
+        var lock = PortalPlacementLock()
+
+        // Even after 100 frames without a DeviceAnchor on real hardware, must NOT lock to fallback origin.
+        for _ in 0..<100 {
+            let r = lock.resolve(deviceTransform: nil, worldTrackingSupported: true)
+            XCTAssertNil(lock.lockedPlacement)
+            XCTAssertEqual(r.portalPlacement.columns.3.z, -PortalShellRenderer.portalSpawnDistance, accuracy: 1e-4)
+        }
+
+        // Once a real DeviceAnchor arrives at a room pose (e.g. (2.5, 1.3, 1.8) facing +X), lock there.
+        var roomHead = matrix_identity_float4x4
+        roomHead.columns.0 = SIMD4<Float>(0, 0, 1, 0)
+        roomHead.columns.1 = SIMD4<Float>(0, 1, 0, 0)
+        roomHead.columns.2 = SIMD4<Float>(-1, 0, 0, 0) // -columns.2 = +X forward
+        roomHead.columns.3 = SIMD4<Float>(2.5, 1.3, 1.8, 1)
+
+        let locked = lock.resolve(deviceTransform: roomHead, worldTrackingSupported: true)
+        XCTAssertNotNil(lock.lockedPlacement)
+        XCTAssertEqual(locked.portalPlacement.columns.3.x, 2.5 + PortalShellRenderer.portalSpawnDistance, accuracy: 1e-4)
+        XCTAssertEqual(locked.portalPlacement.columns.3.z, 1.8, accuracy: 1e-4)
+
+        // Subsequent head motion must keep the portal locked in the room.
+        var movedHead = roomHead
+        movedHead.columns.3 = SIMD4<Float>(3.0, 1.35, 2.1, 1)
+        let afterMove = lock.resolve(deviceTransform: movedHead, worldTrackingSupported: true)
+        XCTAssertEqual(afterMove.portalPlacement.columns.3.x, locked.portalPlacement.columns.3.x, accuracy: 1e-5)
+        XCTAssertEqual(afterMove.portalPlacement.columns.3.z, locked.portalPlacement.columns.3.z, accuracy: 1e-5)
+    }
+
+    func testPortalPlacementLockLocksImmediatelyInSimulator() {
+        var lock = PortalPlacementLock()
+        let r = lock.resolve(deviceTransform: nil, worldTrackingSupported: false)
+        XCTAssertNotNil(lock.lockedPlacement)
+        XCTAssertEqual(r.portalPlacement.columns.3.z, -PortalShellRenderer.portalSpawnDistance, accuracy: 1e-4)
     }
 }

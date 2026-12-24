@@ -220,6 +220,8 @@ public final class PlayerModel {
     public private(set) var ipdProbeStatus: String? = nil
     /// Why the 3D Portal ImmersiveSpace is not open, if opening it failed or it closed unexpectedly.
     public var portalSpaceError: String? = nil
+    /// Live one-line status from PortalShellRenderer (e.g. "Layered · head-tracked" or pipeline error).
+    public var portalRenderStatus: String? = nil
     /// Bumped by the Retry button so the Play window re-runs the immersive-space sync.
     public private(set) var portalRetryRequests: Int = 0
 
