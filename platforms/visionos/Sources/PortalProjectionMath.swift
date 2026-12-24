@@ -130,7 +130,7 @@ public enum PortalProjectionMath {
     }
 
     /// Places a portal window directly in front of the user's head pose at a given distance.
-    public static func placementInFront(of headPose: simd_float4x4, distance: Float, verticalDrop: Float = 0.06) -> simd_float4x4 {
+    public static func placementInFront(of headPose: simd_float4x4, distance: Float, verticalDrop: Float = 0.0) -> simd_float4x4 {
         let forward = -SIMD3<Float>(headPose.columns.2.x, 0, headPose.columns.2.z)
         let flatForward: SIMD3<Float>
         if simd_length_squared(forward) > 1e-6 {
@@ -151,5 +151,23 @@ public enum PortalProjectionMath {
             SIMD4<Float>(back.x, back.y, back.z, 0),
             SIMD4<Float>(pos.x, pos.y, pos.z, 1)
         ))
+    }
+
+    /// Applies live distance (along the portal's forward axis, -columns.2) and world-Y height
+    /// offsets to a room-locked base portal placement while preserving its rigid orthonormal axes.
+    public static func applyingOffsets(
+        to basePlacement: simd_float4x4,
+        baseDistance: Float,
+        targetDistance: Float,
+        heightOffset: Float
+    ) -> simd_float4x4 {
+        var result = basePlacement
+        let back = SIMD3<Float>(basePlacement.columns.2.x, basePlacement.columns.2.y, basePlacement.columns.2.z)
+        let forward = -back
+        let deltaDist = targetDistance - baseDistance
+        let basePos = SIMD3<Float>(basePlacement.columns.3.x, basePlacement.columns.3.y, basePlacement.columns.3.z)
+        let pos = basePos + forward * deltaDist + SIMD3<Float>(0, heightOffset, 0)
+        result.columns.3 = SIMD4<Float>(pos.x, pos.y, pos.z, 1)
+        return result
     }
 }

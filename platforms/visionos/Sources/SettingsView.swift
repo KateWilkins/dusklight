@@ -90,6 +90,48 @@ struct SettingsView: View {
                             .labelsHidden()
                             .accessibilityIdentifier("settings.portalWidthMeters")
                         }
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text("Portal Height")
+                                Spacer()
+                                Text(String(format: "%+.2f m", model.portalHeightOffsetMeters))
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $model.portalHeightOffsetMeters, in: -0.8...0.8) {
+                                Text("Portal Height")
+                            } minimumValueLabel: {
+                                Text("Lower").font(.footnote).foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Text("Higher").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.portalHeightOffset")
+                        }
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text("Portal Distance")
+                                Spacer()
+                                Text(String(format: "%.2f m", model.portalDistanceMeters))
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $model.portalDistanceMeters, in: 0.8...3.0) {
+                                Text("Portal Distance")
+                            } minimumValueLabel: {
+                                Text("Closer").font(.footnote).foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Text("Farther").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.portalDistanceMeters")
+                        }
+                        Button {
+                            model.recenterPortal()
+                        } label: {
+                            Label("Recenter Portal in Front of Me", systemImage: "scope")
+                        }
+                        .accessibilityIdentifier("settings.portalRecenter")
                     }
                 } footer: {
                     Text("True per-eye rendering: 3D Window renders separate left and right eyes with off-axis stereo; 3D Portal opens a head-tracked window in an Immersive Space.")

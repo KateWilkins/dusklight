@@ -231,4 +231,67 @@ final class PortalProjectionMathTests: XCTestCase {
         XCTAssertNotNil(lock.lockedPlacement)
         XCTAssertEqual(r.portalPlacement.columns.3.z, -PortalShellRenderer.portalSpawnDistance, accuracy: 1e-4)
     }
+
+    func testPortalPlacementLockIgnoresUntrackedAndIdentityAnchorsAndSupportsReset() {
+        var lock = PortalPlacementLock()
+
+        // Untracked anchor (e.g. first ARKit frames before convergence, often at floor y=0) must be ignored.
+        var floorPose = matrix_identity_float4x4
+        floorPose.columns.3 = SIMD4<Float>(0, 0, 0, 1)
+        let rUntracked = lock.resolve(deviceTransform: floorPose, isTracked: false, worldTrackingSupported: true)
+        XCTAssertNil(lock.lockedPlacement)
+        XCTAssertEqual(rUntracked.headPose.columns.3.y, PortalPlacementLock.fallbackHeadPose.columns.3.y, accuracy: 1e-5)
+
+        // Exact identity matrix even with isTracked == true on real hardware must also be ignored.
+        let rIdentity = lock.resolve(deviceTransform: matrix_identity_float4x4, isTracked: true, worldTrackingSupported: true)
+        XCTAssertNil(lock.lockedPlacement)
+        XCTAssertEqual(rIdentity.headPose.columns.3.y, PortalPlacementLock.fallbackHeadPose.columns.3.y, accuracy: 1e-5)
+
+        // Real tracked seated pose at y=1.25 locks at eye level (verticalDrop == 0).
+        var pose1 = matrix_identity_float4x4
+        pose1.columns.3 = SIMD4<Float>(0.5, 1.25, -0.3, 1)
+        let r1 = lock.resolve(deviceTransform: pose1, isTracked: true, worldTrackingSupported: true)
+        XCTAssertNotNil(lock.lockedPlacement)
+        XCTAssertEqual(r1.portalPlacement.columns.3.x, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(r1.portalPlacement.columns.3.y, 1.25, accuracy: 1e-4)
+        XCTAssertEqual(r1.portalPlacement.columns.3.z, -0.3 - PortalShellRenderer.portalSpawnDistance, accuracy: 1e-4)
+
+        // Calling reset() unlocks so the next tracked pose re-anchors the portal in front of the user.
+        lock.reset()
+        XCTAssertNil(lock.lockedPlacement)
+        var pose2 = matrix_identity_float4x4
+        pose2.columns.3 = SIMD4<Float>(-1.0, 1.55, 0.4, 1)
+        let r2 = lock.resolve(deviceTransform: pose2, isTracked: true, worldTrackingSupported: true)
+        XCTAssertNotNil(lock.lockedPlacement)
+        XCTAssertEqual(r2.portalPlacement.columns.3.x, -1.0, accuracy: 1e-4)
+        XCTAssertEqual(r2.portalPlacement.columns.3.y, 1.55, accuracy: 1e-4)
+        XCTAssertEqual(r2.portalPlacement.columns.3.z, 0.4 - PortalShellRenderer.portalSpawnDistance, accuracy: 1e-4)
+    }
+
+    func testApplyingOffsetsTranslatesRigidlyAlongForwardAndUp() {
+        // User at (1.0, 1.4, 2.0) looking toward +X (-columns.2 = +X)
+        var head = matrix_identity_float4x4
+        head.columns.0 = SIMD4<Float>(0, 0, 1, 0)
+        head.columns.1 = SIMD4<Float>(0, 1, 0, 0)
+        head.columns.2 = SIMD4<Float>(-1, 0, 0, 0)
+        head.columns.3 = SIMD4<Float>(1.0, 1.4, 2.0, 1)
+
+        let baseDist: Float = 1.45
+        let base = PortalProjectionMath.placementInFront(of: head, distance: baseDist, verticalDrop: 0.0)
+        let shifted = PortalProjectionMath.applyingOffsets(
+            to: base,
+            baseDistance: baseDist,
+            targetDistance: 2.25,
+            heightOffset: 0.35
+        )
+
+        // Rigid orthonormal axes must be unchanged.
+        XCTAssertEqual(shifted.columns.0, base.columns.0)
+        XCTAssertEqual(shifted.columns.1, base.columns.1)
+        XCTAssertEqual(shifted.columns.2, base.columns.2)
+        // Forward is +X, so moving from 1.45m to 2.25m adds +0.80m in X; heightOffset adds +0.35m in Y.
+        XCTAssertEqual(shifted.columns.3.x, 1.0 + 2.25, accuracy: 1e-5)
+        XCTAssertEqual(shifted.columns.3.y, 1.4 + 0.35, accuracy: 1e-5)
+        XCTAssertEqual(shifted.columns.3.z, 2.0, accuracy: 1e-5)
+    }
 }

@@ -14,6 +14,7 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
 
     public let device: MTLDevice?
     private let bridge: DuskVisionBridgeRef?
+    private let renderLock = NSLock()
     public var bridgeHandle: DuskVisionBridgeRef? { bridge }
     private let documentsURL: URL
 
@@ -136,6 +137,8 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
     @discardableResult
     public func renderFrame(timeSeconds: Double = CACurrentMediaTime()) -> Bool {
         guard let bridge else { return false }
+        renderLock.lock()
+        defer { renderLock.unlock() }
         return dusk_vision_bridge_render_frame(bridge, timeSeconds)
     }
 

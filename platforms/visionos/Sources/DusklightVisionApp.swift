@@ -142,7 +142,7 @@ struct PlayWindow: View {
         // Back-aligned in depth: the glass is the back face, and the picture, the FPS
         // badge and the status items all sit just in front of it (see PlayLayout).
         SpatialContainer(alignment: .back) {
-            if model.renderMode == .immersivePortal {
+            if model.renderMode == .immersivePortal || model.portalRendererActive {
                 PortalActivePlaceholder(model: model)
             } else {
                 StereoScreenView(model: model)
@@ -251,6 +251,7 @@ struct PlayWindow: View {
                 switch result {
                 case .opened:
                     openSpace = .portal
+                    model.portalRendererActive = true
                     model.portalSpaceError = nil
                 case .userCancelled:
                     model.portalSpaceError = "visionOS cancelled opening the 3D Portal space."
@@ -267,6 +268,13 @@ struct PlayWindow: View {
             immersiveLog.info("dismissImmersiveSpace: closing 3D Portal (mode is \(model.renderMode.rawValue, privacy: .public))")
             await dismissImmersiveSpace()
             openSpace = .none
+            // Wait briefly for PortalShellRenderer's background thread to exit cleanly before
+            // StereoScreenView mounts and resumes calling renderFrame().
+            let teardownDeadline = Date().addingTimeInterval(1.0)
+            while model.portalRendererActive && Date() < teardownDeadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            model.portalRendererActive = false
         }
         model.portalSpaceError = nil
 
@@ -402,11 +410,30 @@ private struct PortalActivePlaceholder: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("portal.status")
                 }
-                Button("Exit 3D Portal") {
-                    model.renderMode = .stereoWindow
+                if model.renderMode != .immersivePortal {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Closing 3D Portal…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack(spacing: 14) {
+                        Button {
+                            model.recenterPortal()
+                        } label: {
+                            Label("Recenter Portal", systemImage: "scope")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("portal.recenter")
+
+                        Button("Exit 3D Portal") {
+                            model.renderMode = .stereoWindow
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("portal.exit")
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("portal.exit")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -482,13 +509,12 @@ final class IpdProbeRenderer {
         guard let frame = layerRenderer.queryNextFrame() else { return false }
         frame.startUpdate()
         frame.endUpdate()
-        frame.startSubmission()
 
         let drawables = frame.queryDrawables()
         guard !drawables.isEmpty, let commandBuffer = commandQueue.makeCommandBuffer() else {
-            frame.endSubmission()
             return false
         }
+        frame.startSubmission()
 
         // Collect every eye position (device space). Layered layout has both views in one
         // drawable; dedicated layout has one view per drawable.

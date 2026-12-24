@@ -222,6 +222,11 @@ public final class PlayerModel {
     public var portalSpaceError: String? = nil
     /// Live one-line status from PortalShellRenderer (e.g. "Layered · head-tracked" or pipeline error).
     public var portalRenderStatus: String? = nil
+    /// True while PortalShellRenderer's background render loop owns the bridge.
+    /// Gates StereoScreenView mounting/ticking so the two renderers never overlap on exit.
+    public var portalRendererActive: Bool = false
+    /// Incremented whenever the user requests recentering the 3D Portal in front of their gaze.
+    public private(set) var portalRecenterToken: Int = 0
     /// Bumped by the Retry button so the Play window re-runs the immersive-space sync.
     public private(set) var portalRetryRequests: Int = 0
 
@@ -283,6 +288,15 @@ public final class PlayerModel {
 
     /// 3D Portal glass width in metres (16:9, height = width * 9/16). Range 0.8...2.8 m.
     public var portalWidthMeters: Double = 1.60
+    /// 3D Portal vertical offset in metres (world +Y) relative to the locked eye-level anchor. Range -0.8...0.8 m.
+    public var portalHeightOffsetMeters: Double = 0.0
+    /// 3D Portal distance in metres from the locked anchor along its forward axis. Range 0.8...3.0 m.
+    public var portalDistanceMeters: Double = 1.45
+
+    public func recenterPortal() {
+        portalHeightOffsetMeters = 0.0
+        portalRecenterToken += 1
+    }
 
     public var showFps: Bool = true
     public var fps: Double = 60.0

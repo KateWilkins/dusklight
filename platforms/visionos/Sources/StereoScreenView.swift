@@ -193,17 +193,15 @@ private final class DusklightStereoScreenEntity {
     }
 
     func tick() {
-        guard let guest, model?.renderMode != .immersivePortal else { return }
+        guard let guest, let model, model.renderMode != .immersivePortal, !model.portalRendererActive else { return }
         guest.renderFrame()
-        if let model {
-            let now = CACurrentMediaTime()
-            if now - lastFpsPublish >= 1.0 {
-                lastFpsPublish = now
-                let fps = guest.currentFps
-                if Int(fps) != lastPublishedFps {
-                    lastPublishedFps = Int(fps)
-                    model.fps = fps
-                }
+        let now = CACurrentMediaTime()
+        if now - lastFpsPublish >= 1.0 {
+            lastFpsPublish = now
+            let fps = guest.currentFps
+            if Int(fps) != lastPublishedFps {
+                lastPublishedFps = Int(fps)
+                model.fps = fps
             }
         }
         guard materialInstalled,

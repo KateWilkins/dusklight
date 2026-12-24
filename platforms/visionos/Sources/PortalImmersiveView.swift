@@ -23,13 +23,34 @@ struct PortalPlacementLock {
         return m
     }
 
+    private static func isIdentity(_ m: simd_float4x4) -> Bool {
+        m.columns.0 == matrix_identity_float4x4.columns.0 &&
+        m.columns.1 == matrix_identity_float4x4.columns.1 &&
+        m.columns.2 == matrix_identity_float4x4.columns.2 &&
+        m.columns.3 == matrix_identity_float4x4.columns.3
+    }
+
+    mutating func reset() {
+        lockedPlacement = nil
+    }
+
     mutating func resolve(
         deviceTransform: simd_float4x4?,
+        isTracked: Bool = true,
         worldTrackingSupported: Bool,
         distance: Float = PortalShellRenderer.portalSpawnDistance,
         verticalDrop: Float = PortalShellRenderer.portalVerticalDrop
     ) -> (headPose: simd_float4x4, portalPlacement: simd_float4x4) {
-        let headPose = deviceTransform ?? Self.fallbackHeadPose
+        // On real Vision Pro hardware, WorldTrackingProvider can return a DeviceAnchor before
+        // tracking converges with isTracked == false and an identity (floor-origin y=0) transform.
+        // Never lock onto an untracked or floor-origin identity anchor.
+        let validLiveTransform: simd_float4x4?
+        if let t = deviceTransform, isTracked, !(worldTrackingSupported && Self.isIdentity(t)) {
+            validLiveTransform = t
+        } else {
+            validLiveTransform = nil
+        }
+        let headPose = validLiveTransform ?? Self.fallbackHeadPose
         if let locked = lockedPlacement {
             return (headPose, locked)
         }
@@ -38,7 +59,7 @@ struct PortalPlacementLock {
             distance: distance,
             verticalDrop: verticalDrop
         )
-        if deviceTransform != nil || !worldTrackingSupported {
+        if validLiveTransform != nil || !worldTrackingSupported {
             lockedPlacement = placement
         }
         return (headPose, placement)
@@ -65,7 +86,7 @@ final class PortalShellRenderer {
     static let portalHalfWidth: Float = 0.64
     static let portalHalfHeight: Float = 0.36
     static let portalSpawnDistance: Float = 1.45
-    static let portalVerticalDrop: Float = 0.06
+    static let portalVerticalDrop: Float = 0.0
 
     struct Pipelines {
         let layered: MTLRenderPipelineState
@@ -239,8 +260,9 @@ final class PortalShellRenderer {
     private var pipelines: Pipelines?
     private var pipelineError: String?
 
-    // Room-locked portal transform; captured on first live DeviceAnchor (or simulator fallback).
+    // Room-locked portal transform; captured on first live tracked DeviceAnchor (or simulator fallback).
     private var placementLock = PortalPlacementLock()
+    private var lastRecenterToken: Int = 0
     private var reportedIpd = false
     private var lastFpsPublish: CFTimeInterval = 0
     private var lastPublishedFps: Int = -1
@@ -268,11 +290,16 @@ final class PortalShellRenderer {
         self.device = layerRenderer.device
         self.commandQueue = device.makeCommandQueue()!
         self.model = model
+        self.lastRecenterToken = model.portalRecenterToken
         setupPipelines()
     }
 
     func start() {
         portalLog.info("Portal renderer start; world tracking supported = \(WorldTrackingProvider.isSupported)")
+        let m = model
+        Task { @MainActor in
+            m.portalRendererActive = true
+        }
         if let pipelineError {
             publishStatus("Pipeline error: \(pipelineError)")
         } else {
@@ -330,6 +357,15 @@ final class PortalShellRenderer {
     }
 
     private func renderLoop() {
+        defer {
+            arSession.stop()
+            publishStatus(nil)
+            (model.guest as? NativeDusklightGuest)?.clearPortalEyeParams()
+            let m = model
+            Task { @MainActor in
+                m.portalRendererActive = false
+            }
+        }
         while true {
             switch layerRenderer.state {
             case .paused:
@@ -338,13 +374,9 @@ final class PortalShellRenderer {
                 autoreleasepool { renderFrame() }
             case .invalidated:
                 portalLog.info("Portal layer invalidated after \(self.frameCounter) frames")
-                publishStatus(nil)
-                (model.guest as? NativeDusklightGuest)?.clearPortalEyeParams()
                 return
             @unknown default:
                 portalLog.info("Portal layer unknown state after \(self.frameCounter) frames")
-                publishStatus(nil)
-                (model.guest as? NativeDusklightGuest)?.clearPortalEyeParams()
                 return
             }
         }
@@ -358,11 +390,24 @@ final class PortalShellRenderer {
         guard let timing = frame.predictTiming() else { return }
         LayerRenderer.Clock().wait(until: timing.optimalInputTime)
 
-        frame.startSubmission()
-        guard let drawable = frame.queryDrawable(),
+        guard layerRenderer.state == .running else { return }
+        // Per CompositorServices frame.h: if queryDrawables() is empty, the frame has been
+        // cancelled (e.g. ImmersiveSpace dismissed) and must be discarded without calling
+        // startSubmission()/endSubmission() — calling endSubmission() on a cancelled frame
+        // aborts with BUG IN CLIENT.
+        let drawables = frame.queryDrawables()
+        guard let drawable = drawables.first,
               let commandBuffer = commandQueue.makeCommandBuffer() else {
-            frame.endSubmission()
             return
+        }
+        frame.startSubmission()
+
+        // Check if the user tapped "Recenter Portal".
+        let recenterToken = model.portalRecenterToken
+        if recenterToken != lastRecenterToken {
+            lastRecenterToken = recenterToken
+            placementLock.reset()
+            portalLog.info("Portal recentered by user (token=\(recenterToken))")
         }
 
         // Query live headset pose (or seated fallback in simulator)
@@ -370,19 +415,28 @@ final class PortalShellRenderer {
         let deviceAnchor: DeviceAnchor? = (worldTracking.state == .running)
             ? worldTracking.queryDeviceAnchor(atTimestamp: presentationTime)
             : nil
-        drawable.deviceAnchor = deviceAnchor
+        let isTracked = deviceAnchor?.isTracked ?? false
+        drawable.deviceAnchor = isTracked ? deviceAnchor : nil
         frameCounter += 1
-        if loggedAnchorState != (deviceAnchor != nil) {
-            loggedAnchorState = deviceAnchor != nil
-            portalLog.info("Portal deviceAnchor \(deviceAnchor != nil ? "available" : "nil", privacy: .public) at frame \(self.frameCounter); worldTracking.state = \(String(describing: self.worldTracking.state), privacy: .public)")
+        if loggedAnchorState != isTracked {
+            loggedAnchorState = isTracked
+            portalLog.info("Portal deviceAnchor tracked=\(isTracked) (anchor=\(deviceAnchor != nil ? "non-nil" : "nil", privacy: .public)) at frame \(self.frameCounter); worldTracking.state = \(String(describing: self.worldTracking.state), privacy: .public)")
         }
 
         let resolved = placementLock.resolve(
             deviceTransform: deviceAnchor?.originFromAnchorTransform,
+            isTracked: isTracked,
             worldTrackingSupported: WorldTrackingProvider.isSupported
         )
         let headFromWorld = resolved.headPose
-        let portalPlacement = resolved.portalPlacement
+        let targetDistance = Float(min(max(model.portalDistanceMeters, 0.8), 3.0))
+        let heightOffset = Float(min(max(model.portalHeightOffsetMeters, -0.8), 0.8))
+        let portalPlacement = PortalProjectionMath.applyingOffsets(
+            to: resolved.portalPlacement,
+            baseDistance: Self.portalSpawnDistance,
+            targetDistance: targetDistance,
+            heightOffset: heightOffset
+        )
 
         // The portal's per-eye views carry the headset's real eye separation; cache it once
         // per run so 3D Window uses the same IPD without needing its own probe.
