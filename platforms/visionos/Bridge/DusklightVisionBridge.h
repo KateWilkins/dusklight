@@ -9,36 +9,43 @@ extern "C" {
 
 typedef struct DuskVisionBridge* DuskVisionBridgeRef;
 
-// Render modes matching Swift RenderMode and dusk::vision::StereoMode
-enum {
+typedef enum DuskVisionRenderMode {
     DUSK_VISION_MODE_2D = 0,
     DUSK_VISION_MODE_STEREO_WINDOW = 1,
     DUSK_VISION_MODE_IMMERSIVE_PORTAL = 2,
-};
+} DuskVisionRenderMode;
 
+// Create/destroy bridge backed by an MTLDevice (__bridge void*)
 DuskVisionBridgeRef dusk_vision_bridge_create(void* mtlDevice, uint32_t width, uint32_t height);
 void dusk_vision_bridge_destroy(DuskVisionBridgeRef bridge);
 
+// Stereo / render mode controls
 void dusk_vision_bridge_set_render_mode(DuskVisionBridgeRef bridge, int32_t mode);
 int32_t dusk_vision_bridge_get_render_mode(DuskVisionBridgeRef bridge);
+void dusk_vision_bridge_set_stereo_params(DuskVisionBridgeRef bridge, float stereoDepth, float convergenceUnits);
 
-void dusk_vision_bridge_set_stereo_params(DuskVisionBridgeRef bridge, float stereoDepth, bool flatHud);
+// Pause/resume without losing frame
 void dusk_vision_bridge_set_paused(DuskVisionBridgeRef bridge, bool paused);
 bool dusk_vision_bridge_is_paused(DuskVisionBridgeRef bridge);
 
+// Disc path & native Twilight Princess engine lifecycle
 void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path);
 bool dusk_vision_bridge_has_disc(DuskVisionBridgeRef bridge);
 bool dusk_vision_bridge_is_native_game_running(DuskVisionBridgeRef bridge);
 uint64_t dusk_vision_bridge_get_native_frame_count(DuskVisionBridgeRef bridge);
 
-// Supply column-major 4x4 view and projection matrices for eye (0 = left, 1 = right) in Portal mode.
-void dusk_vision_bridge_set_portal_eye_matrices(
+// Supply head-tracked per-eye portal parameters (in TP game units) for Kooima off-axis projection.
+void dusk_vision_bridge_set_portal_eye_params(
     DuskVisionBridgeRef bridge,
     int32_t eye,
-    const float* viewColMajor16,
-    const float* projColMajor16
+    float ex,
+    float ey,
+    float ez,
+    float halfW,
+    float halfH,
+    float refDistance
 );
-void dusk_vision_bridge_clear_portal_eye_matrices(DuskVisionBridgeRef bridge);
+void dusk_vision_bridge_clear_portal_eye_params(DuskVisionBridgeRef bridge);
 
 // Render one frame into the offscreen Left and Right eye Metal textures.
 // Returns true if a new frame was rendered.

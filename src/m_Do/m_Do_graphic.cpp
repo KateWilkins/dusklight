@@ -2467,7 +2467,13 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::startCpuTimer();
                 #endif
 
+#if TARGET_PC
+                if (!visionStereoActive) {
+                    GX_DEBUG_GROUP(motionBlure, &camera_p->view);
+                }
+#else
                 GX_DEBUG_GROUP(motionBlure, &camera_p->view);
+#endif
 
                 #if DEBUG
                 // "blur filter (Rendering)"
@@ -2773,7 +2779,13 @@ int mDoGph_Painter() {
     #endif
 
     GXSetClipMode(GX_CLIP_ENABLE);
+#if TARGET_PC
+    if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0) {
+        dDlst_list_c::calcWipe();
+    }
+#else
     dDlst_list_c::calcWipe();
+#endif
     j3dSys.reinitGX();
 
     ortho.setOrtho(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(),
@@ -2827,7 +2839,13 @@ int mDoGph_Painter() {
 
         if (strcmp(dComIfGp_getStartStageName(), "F_SP127") == 0 || (mDoGph_gInf_c::isFade() & 0x80) != 0)
         {
+#if TARGET_PC
+            if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0) {
+                mDoGph_gInf_c::calcFade();
+            }
+#else
             mDoGph_gInf_c::calcFade();
+#endif
         }
 
         GX_DEBUG_GROUP(dComIfGp_particle_draw2DmenuFore, &draw_info3);

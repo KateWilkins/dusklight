@@ -1,6 +1,9 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
 
 #include "JSystem/J3DU/J3DUClipper.h"
+#if TARGET_PC
+#include "dusk/vision_stereo.hpp"
+#endif
 #include "global.h"
 #include <cmath>
 #include "global.h"
@@ -30,6 +33,11 @@ void J3DUClipper::calcViewFrustum() {
 }
 
 int J3DUClipper::clip(f32 const (*param_0)[4], Vec param_1, f32 param_2) const {
+#if TARGET_PC
+    if (dusk::vision::is_portal_active()) {
+        return 0;
+    }
+#endif
     Vec vec1;
     MTXMultVec(param_0, &param_1, &vec1);
     if (-vec1.z < mNear - param_2) {
@@ -61,6 +69,11 @@ int J3DUClipper::clip(f32 const (*param_0)[4], Vec param_1, f32 param_2) const {
 
 
 int J3DUClipper::clip(f32 const (*param_1)[4], Vec* param_2, Vec* param_3) const {
+#if TARGET_PC
+    if (dusk::vision::is_portal_active()) {
+        return 0;
+    }
+#endif
     s32 local_98[6];
     for (int i = 0; i < 6; i++) {
         local_98[i] = 0;

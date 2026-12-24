@@ -9,7 +9,7 @@ final class NativeBridgeStereoTests: XCTestCase {
             throw XCTSkip("Metal device unavailable")
         }
         let guest = NativeDusklightGuest(width: 320, height: 180, device: device)
-        guest.applyRenderMode(.window2D, stereoDepth: 0.6, flatHud: true)
+        guest.applyRenderMode(.window2D, stereoDepth: 0.525, convergenceDistance: 360.0)
         XCTAssertTrue(guest.renderFrame(timeSeconds: 1.0))
         XCTAssertNotNil(guest.eyeTexture(0))
         XCTAssertNotNil(guest.eyeTexture(1))
@@ -24,7 +24,7 @@ final class NativeBridgeStereoTests: XCTestCase {
             throw XCTSkip("Metal device unavailable")
         }
         let guest = NativeDusklightGuest(width: 320, height: 180, device: device)
-        guest.applyRenderMode(.stereoWindow, stereoDepth: 0.75, flatHud: true)
+        guest.applyRenderMode(.stereoWindow, stereoDepth: 0.75, convergenceDistance: 360.0)
         XCTAssertTrue(guest.renderFrame(timeSeconds: 1.5))
 
         let l1 = guest.measureStereoDisparityL1()
@@ -36,26 +36,26 @@ final class NativeBridgeStereoTests: XCTestCase {
             throw XCTSkip("Metal device unavailable")
         }
         let guest = NativeDusklightGuest(width: 320, height: 180, device: device)
-        guest.applyRenderMode(.immersivePortal, stereoDepth: 0.6, flatHud: true)
+        guest.applyRenderMode(.immersivePortal, stereoDepth: 0.525, convergenceDistance: 360.0)
 
-        let baseProj = PortalProjectionMath.asymmetricFrustum(
-            eye: .left, fovYRadians: 52.0 * .pi / 180.0, aspect: 16.0 / 9.0,
-            nearZ: 0.1, farZ: 40.0, ipdMeters: 0.0, convergenceMeters: 3.0
-        )
         let headPose = matrix_identity_float4x4
-        let placement = PortalProjectionMath.placementInFront(of: headPose, distance: 0.0, verticalDrop: 0.0)
+        let placement = PortalProjectionMath.placementInFront(of: headPose, distance: 1.45, verticalDrop: 0.06)
         var eyeL = matrix_identity_float4x4; eyeL.columns.3 = SIMD4<Float>(-0.04, 0, 0, 1)
         var eyeR = matrix_identity_float4x4; eyeR.columns.3 = SIMD4<Float>( 0.04, 0, 0, 1)
 
-        let vpL = PortalProjectionMath.portalMatrix(
-            eyeProjection: baseProj, deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement, worldScale: 1.0
+        let kL = PortalProjectionMath.kooimaPortalEye(
+            deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement,
+            portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
+            spawnDistanceMeters: 1.45, worldScale: 0.01
         )
-        let vpR = PortalProjectionMath.portalMatrix(
-            eyeProjection: baseProj, deviceTransform: headPose, eyeLocal: eyeR, portalPlacement: placement, worldScale: 1.0
+        let kR = PortalProjectionMath.kooimaPortalEye(
+            deviceTransform: headPose, eyeLocal: eyeR, portalPlacement: placement,
+            portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
+            spawnDistanceMeters: 1.45, worldScale: 0.01
         )
 
-        guest.setPortalEyeMatrices(eye: 0, view: matrix_identity_float4x4, projection: vpL)
-        guest.setPortalEyeMatrices(eye: 1, view: matrix_identity_float4x4, projection: vpR)
+        guest.setPortalEyeParams(eye: 0, params: kL)
+        guest.setPortalEyeParams(eye: 1, params: kR)
         XCTAssertTrue(guest.renderFrame(timeSeconds: 2.0))
 
         let l1 = guest.measureStereoDisparityL1()
@@ -67,7 +67,7 @@ final class NativeBridgeStereoTests: XCTestCase {
             throw XCTSkip("Metal device unavailable")
         }
         let guest = NativeDusklightGuest(width: 320, height: 180, device: device)
-        guest.applyRenderMode(.stereoWindow, stereoDepth: 0.6, flatHud: true)
+        guest.applyRenderMode(.stereoWindow, stereoDepth: 0.525, convergenceDistance: 360.0)
         XCTAssertTrue(guest.renderFrame(timeSeconds: 2.5))
         guest.takeScreenshot(spatial: true)
         XCTAssertEqual(guest.screenshotCount, 1)

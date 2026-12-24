@@ -134,7 +134,7 @@ public protocol DusklightEngineGuest: AnyObject {
     func pause()
     func resume()
     func takeScreenshot(spatial: Bool)
-    func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, flatHud: Bool)
+    func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double)
     func applyMods(_ mods: [ModEntry])
     func requestQuit()
 }
@@ -146,8 +146,8 @@ public final class MockDusklightGuest: DusklightEngineGuest {
     public private(set) var spatialScreenshotCount = 0
     public private(set) var quitCount = 0
     public private(set) var lastRenderMode: RenderMode = .window2D
-    public private(set) var lastStereoDepth: Double = 0.5
-    public private(set) var lastFlatHud: Bool = true
+    public private(set) var lastStereoDepth: Double = 0.525
+    public private(set) var lastConvergenceDistance: Double = 360.0
     public private(set) var appliedMods: [ModEntry] = []
 
     public init() {}
@@ -158,10 +158,10 @@ public final class MockDusklightGuest: DusklightEngineGuest {
         screenshotCount += 1
         if spatial { spatialScreenshotCount += 1 }
     }
-    public func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, flatHud: Bool) {
+    public func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double) {
         lastRenderMode = mode
         lastStereoDepth = stereoDepth
-        lastFlatHud = flatHud
+        lastConvergenceDistance = convergenceDistance
     }
     public func applyMods(_ mods: [ModEntry]) {
         appliedMods = mods
@@ -187,20 +187,24 @@ public final class PlayerModel {
                 if renderMode.isStereo {
                     lastStereoMode = renderMode
                 }
-                guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud)
+                guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
             }
         }
     }
 
     public private(set) var lastStereoMode: RenderMode = .stereoWindow
 
-    public var stereoDepth: Double = 0.55 {
-        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud) }
+    public var stereoDepth: Double = 0.525 {
+        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance) }
     }
 
-    public var flatHud: Bool = true {
-        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud) }
+    /// 3D Window convergence plane distance in Twilight Princess game units (~1 unit = 1 cm).
+    public var convergenceDistance: Double = 360.0 {
+        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance) }
     }
+
+    /// 3D Portal world scale in metres per TP game unit (0.01 = 1 cm/unit, life-size).
+    public var portalWorldScale: Double = 0.01
 
     public var showFps: Bool = true
     public var fps: Double = 60.0
@@ -254,7 +258,7 @@ public final class PlayerModel {
     public init(guest: DusklightEngineGuest = MockDusklightGuest(), initialMods: [ModEntry]? = nil) {
         self.guest = guest
         self.mods = initialMods ?? Self.defaultSampleMods()
-        self.guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, flatHud: flatHud)
+        self.guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
         self.guest.applyMods(self.mods)
     }
 

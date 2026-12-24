@@ -30,9 +30,15 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("settings.renderMode")
 
-                    if model.stereoEnabled {
+                    if model.renderMode == .stereoWindow {
                         VStack(alignment: .leading) {
-                            Text("Stereo Depth")
+                            HStack {
+                                Text("Stereo Depth")
+                                Spacer()
+                                Text(String(format: "%.1f cm IPD", model.stereoDepth * 12.0))
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                             Slider(value: $model.stereoDepth, in: 0...1) {
                                 Text("Stereo Depth")
                             } minimumValueLabel: {
@@ -44,11 +50,46 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.stereoDepth")
                         }
 
-                        Toggle("Keep HUD in 2D", isOn: $model.flatHud)
-                            .accessibilityIdentifier("settings.flatHud")
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text("Convergence")
+                                Spacer()
+                                Text("(Int(model.convergenceDistance.rounded())) u")
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $model.convergenceDistance, in: 120...800) {
+                                Text("Convergence")
+                            } minimumValueLabel: {
+                                Text("Near").font(.footnote).foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Text("Far").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.convergenceDistance")
+                        }
+                    } else if model.renderMode == .immersivePortal {
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text("Portal World Scale")
+                                Spacer()
+                                Text(String(format: "%.3f m/u", model.portalWorldScale))
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $model.portalWorldScale, in: 0.003...0.03) {
+                                Text("Portal World Scale")
+                            } minimumValueLabel: {
+                                Text("Diorama").font(.footnote).foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Text("Giant").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.portalWorldScale")
+                        }
                     }
                 } footer: {
-                    Text("True per-eye rendering: Dusklight draws a separate left and right eye view with no depth-buffer warping. 3D Portal adds live head-tracked parallax in an Immersive Space.")
+                    Text("True per-eye rendering: 3D Window renders separate left and right eyes with off-axis stereo; 3D Portal opens a head-tracked window in an Immersive Space.")
                 }
 
                 Section {

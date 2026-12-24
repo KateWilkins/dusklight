@@ -193,7 +193,7 @@ private final class DusklightStereoScreenEntity {
     }
 
     func tick() {
-        guard let guest else { return }
+        guard let guest, model?.renderMode != .immersivePortal else { return }
         guest.renderFrame()
         if let model {
             let now = CACurrentMediaTime()

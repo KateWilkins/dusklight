@@ -10,23 +10,25 @@ namespace dusk::vision {
 namespace {
 
 std::atomic<int32_t> g_stereoMode{static_cast<int32_t>(StereoMode::Window2D)};
-std::atomic<float> g_stereoDepth{0.5f};
-std::atomic<bool> g_flatHud{true};
+std::atomic<float> g_stereoDepth{0.525f};
+std::atomic<float> g_convergenceUnits{360.0f};
 std::atomic<int> g_currentEye{0};
 
 std::mutex g_portalMutex;
 bool g_hasPortalEye[2] = {false, false};
-EyeMatrices g_portalEye[2] = {};
+PortalEyeParams g_portalEye[2] = {};
 
 std::mutex g_callbackMutex;
 EyeCallback g_onBeginEye = nullptr;
 EyeCallback g_onEndEye = nullptr;
 void* g_callbackUserData = nullptr;
 
-// Baseline IPD in Twilight Princess world units (cm-ish; Link is ~160 units tall).
-// Scaled by stereoDepth [0, 1] so stereoDepth=0.5 gives comfortable stereo separation.
-constexpr float kBaseEyeSeparationUnits = 16.0f;
-constexpr float kDefaultConvergenceUnits = 320.0f;
+// Max full IPD in Twilight Princess world units (~1 unit = 1 cm; Link is ~160 units tall).
+// At default stereoDepth = 0.525, full IPD = 6.3 TP units (~6.3 cm, human eye spacing).
+constexpr float kMaxEyeSeparationUnits = 12.0f;
+constexpr float kMinConvergenceUnits = 80.0f;
+constexpr float kMaxConvergenceUnits = 1200.0f;
+constexpr float kMinPortalEyeZUnits = 5.0f;
 
 } // namespace
 
@@ -46,33 +48,42 @@ float get_stereo_depth() noexcept {
     return g_stereoDepth.load(std::memory_order_acquire);
 }
 
-void set_flat_hud(bool flatHud) noexcept {
-    g_flatHud.store(flatHud, std::memory_order_release);
+void set_convergence_distance(float convergenceUnits) noexcept {
+    if (!std::isfinite(convergenceUnits)) return;
+    g_convergenceUnits.store(std::clamp(convergenceUnits, kMinConvergenceUnits, kMaxConvergenceUnits),
+                             std::memory_order_release);
 }
 
-bool get_flat_hud() noexcept {
-    return g_flatHud.load(std::memory_order_acquire);
+float get_convergence_distance() noexcept {
+    return g_convergenceUnits.load(std::memory_order_acquire);
 }
 
 bool is_stereo_active() noexcept {
     return get_stereo_mode() != StereoMode::Window2D;
 }
 
+bool is_portal_active() noexcept {
+    return get_stereo_mode() == StereoMode::ImmersivePortal;
+}
+
 int eye_count() noexcept {
     return is_stereo_active() ? 2 : 1;
 }
 
-void set_portal_eye_matrices(int eye, const float view3x4[12], const float proj4x4[16]) noexcept {
-    if (eye < 0 || eye > 1 || view3x4 == nullptr || proj4x4 == nullptr) {
+void set_portal_eye_params(int eye, const PortalEyeParams& params) noexcept {
+    if (eye < 0 || eye > 1) {
+        return;
+    }
+    if (!std::isfinite(params.ex) || !std::isfinite(params.ey) || !std::isfinite(params.ez) ||
+        !std::isfinite(params.halfW) || !std::isfinite(params.halfH) || !std::isfinite(params.refDistance)) {
         return;
     }
     std::scoped_lock lock(g_portalMutex);
-    std::memcpy(g_portalEye[eye].viewMtx, view3x4, sizeof(g_portalEye[eye].viewMtx));
-    std::memcpy(g_portalEye[eye].projMtx, proj4x4, sizeof(g_portalEye[eye].projMtx));
+    g_portalEye[eye] = params;
     g_hasPortalEye[eye] = true;
 }
 
-void clear_portal_eye_matrices() noexcept {
+void clear_portal_eye_params() noexcept {
     std::scoped_lock lock(g_portalMutex);
     g_hasPortalEye[0] = false;
     g_hasPortalEye[1] = false;
@@ -89,24 +100,41 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
     }
 
     if (mode == StereoMode::ImmersivePortal) {
-        std::scoped_lock lock(g_portalMutex);
-        if (g_hasPortalEye[eye]) {
-            // Compose portal head-tracked eye view offset with game camera view,
-            // and use the true off-axis asymmetric frustum projection from PortalProjectionMath.
-            const auto& p = g_portalEye[eye];
-            for (int r = 0; r < 3; ++r) {
-                for (int c = 0; c < 4; ++c) {
-                    float sum = 0.0f;
-                    for (int k = 0; k < 3; ++k) {
-                        sum += p.viewMtx[r][k] * baseView[k][c];
-                    }
-                    if (c == 3) {
-                        sum += p.viewMtx[r][3];
-                    }
-                    out.viewMtx[r][c] = sum;
-                }
+        PortalEyeParams p{};
+        bool hasPortal = false;
+        {
+            std::scoped_lock lock(g_portalMutex);
+            hasPortal = g_hasPortalEye[eye];
+            if (hasPortal) {
+                p = g_portalEye[eye];
             }
-            std::memcpy(out.projMtx, p.projMtx, sizeof(out.projMtx));
+        }
+        if (hasPortal) {
+            const float halfW = std::max(p.halfW, 1.0f);
+            const float halfH = std::max(p.halfH, 1.0f);
+            const float ez = std::max(p.ez, kMinPortalEyeZUnits);
+
+            // Place the portal glass at z_view = -refDistance in TP's base camera space so that
+            // at the user's spawn position (ex=0, ey=0, ez=refDistance) the eye sits at the base
+            // camera origin. Moving the head translates the eye in base view space by
+            // (ex, ey, ez - refDistance), which shifts viewMtx translation by -(ex, ey, ez - refDistance).
+            out.viewMtx[0][3] = baseView[0][3] - p.ex;
+            out.viewMtx[1][3] = baseView[1][3] - p.ey;
+            out.viewMtx[2][3] = baseView[2][3] - (ez - p.refDistance);
+
+            // Pure 6-parameter Kooima off-axis frustum for the portal rectangle
+            // [-halfW - ex, +halfW - ex] x [-halfH - ey, +halfH - ey] at distance ez,
+            // formatted in GX [-1, 0] depth (preserving TP's exact near/far planes in row 2
+            // so Aurora's UseReversedZ negation yields [+1, 0] reversed-Z and all 5 GXSetProjection
+            // calls in m_Do_graphic.cpp preserve the frustum cleanly).
+            std::memset(out.projMtx, 0, sizeof(out.projMtx));
+            out.projMtx[0][0] = ez / halfW;
+            out.projMtx[0][2] = -p.ex / halfW;
+            out.projMtx[1][1] = ez / halfH;
+            out.projMtx[1][2] = -p.ey / halfH;
+            out.projMtx[2][2] = baseProj[2][2];
+            out.projMtx[2][3] = baseProj[2][3];
+            out.projMtx[3][2] = -1.0f;
             return out;
         }
     }
@@ -114,9 +142,10 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
     // True off-axis stereo frustum for 3D Window (Per-Eye) mode:
     // Shift camera horizontally in view space (+halfIpd for left eye, -halfIpd for right eye)
     // and apply the matching asymmetric frustum shear in projMtx[0][2] so objects at
-    // kDefaultConvergenceUnits sit cleanly on the window glass with zero vertical parallax.
+    // convergenceUnits sit cleanly on the window glass with zero vertical parallax.
     const float depth = get_stereo_depth();
-    const float halfIpd = 0.5f * kBaseEyeSeparationUnits * (depth * 2.0f);
+    const float convergenceUnits = get_convergence_distance();
+    const float halfIpd = 0.5f * kMaxEyeSeparationUnits * depth;
     const float eyeSign = (eye == 0) ? 1.0f : -1.0f;
 
     out.viewMtx[0][3] += eyeSign * halfIpd;
@@ -126,7 +155,7 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
     // so that z_v = -convergence maps to the exact same screen x for both eyes.
     const float focalX = baseProj[0][0];
     if (std::isfinite(focalX) && std::abs(focalX) > 1e-5f) {
-        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / kDefaultConvergenceUnits;
+        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / convergenceUnits;
     }
 
     return out;
@@ -185,15 +214,15 @@ void dusk_vision_stereo_set_depth(float depth) {
     dusk::vision::set_stereo_depth(depth);
 }
 
-void dusk_vision_stereo_set_flat_hud(int32_t flatHud) {
-    dusk::vision::set_flat_hud(flatHud != 0);
+void dusk_vision_stereo_set_convergence(float convergenceUnits) {
+    dusk::vision::set_convergence_distance(convergenceUnits);
 }
 
-void dusk_vision_stereo_set_portal_eye(int32_t eye, const float* view3x4, const float* proj4x4) {
-    dusk::vision::set_portal_eye_matrices(eye, view3x4, proj4x4);
+void dusk_vision_stereo_set_portal_eye_params(int32_t eye, float ex, float ey, float ez, float halfW, float halfH, float refDistance) {
+    dusk::vision::set_portal_eye_params(eye, dusk::vision::PortalEyeParams{ex, ey, ez, halfW, halfH, refDistance});
 }
 
 void dusk_vision_stereo_clear_portal_eyes(void) {
-    dusk::vision::clear_portal_eye_matrices();
+    dusk::vision::clear_portal_eye_params();
 }
 }

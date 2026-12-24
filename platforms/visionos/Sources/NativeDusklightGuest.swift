@@ -76,18 +76,18 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         _ = outURL.path.withCString { dusk_vision_bridge_save_screenshot(bridge, $0, spatial) }
     }
 
-    public func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, flatHud: Bool) {
+    public func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double) {
         guard let bridge else { return }
         let rawMode: Int32
         switch mode {
-        case .window2D: rawMode = Int32(DUSK_VISION_MODE_2D)
-        case .stereoWindow: rawMode = Int32(DUSK_VISION_MODE_STEREO_WINDOW)
-        case .immersivePortal: rawMode = Int32(DUSK_VISION_MODE_IMMERSIVE_PORTAL)
+        case .window2D: rawMode = Int32(DUSK_VISION_MODE_2D.rawValue)
+        case .stereoWindow: rawMode = Int32(DUSK_VISION_MODE_STEREO_WINDOW.rawValue)
+        case .immersivePortal: rawMode = Int32(DUSK_VISION_MODE_IMMERSIVE_PORTAL.rawValue)
         }
         dusk_vision_bridge_set_render_mode(bridge, rawMode)
-        dusk_vision_bridge_set_stereo_params(bridge, Float(stereoDepth), flatHud)
+        dusk_vision_bridge_set_stereo_params(bridge, Float(stereoDepth), Float(convergenceDistance))
         if mode != .immersivePortal {
-            dusk_vision_bridge_clear_portal_eye_matrices(bridge)
+            dusk_vision_bridge_clear_portal_eye_params(bridge)
         }
     }
 
@@ -114,19 +114,23 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         if let bridge { dusk_vision_bridge_set_paused(bridge, true) }
     }
 
-    public func setPortalEyeMatrices(eye: Int, view: simd_float4x4, projection: simd_float4x4) {
+    public func setPortalEyeParams(eye: Int, params: PortalProjectionMath.KooimaPortalEye) {
         guard let bridge else { return }
-        var v = view
-        var p = projection
-        withUnsafePointer(to: &v) { vp in
-            withUnsafePointer(to: &p) { pp in
-                vp.withMemoryRebound(to: Float.self, capacity: 16) { vf in
-                    pp.withMemoryRebound(to: Float.self, capacity: 16) { pf in
-                        dusk_vision_bridge_set_portal_eye_matrices(bridge, Int32(eye), vf, pf)
-                    }
-                }
-            }
-        }
+        dusk_vision_bridge_set_portal_eye_params(
+            bridge,
+            Int32(eye),
+            params.ex,
+            params.ey,
+            params.ez,
+            params.halfWidth,
+            params.halfHeight,
+            params.refDistance
+        )
+    }
+
+    public func clearPortalEyeParams() {
+        guard let bridge else { return }
+        dusk_vision_bridge_clear_portal_eye_params(bridge)
     }
 
     @discardableResult

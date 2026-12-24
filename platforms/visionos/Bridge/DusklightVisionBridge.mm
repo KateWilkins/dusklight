@@ -20,8 +20,8 @@ bool aurora_vision_get_completion_fence(void** outSharedEvent, uint64_t* outValu
 void dusk_vision_stereo_set_mode(int32_t mode);
 int32_t dusk_vision_stereo_get_mode(void);
 void dusk_vision_stereo_set_depth(float depth);
-void dusk_vision_stereo_set_flat_hud(int32_t flatHud);
-void dusk_vision_stereo_set_portal_eye(int32_t eye, const float* view3x4, const float* proj4x4);
+void dusk_vision_stereo_set_convergence(float convergenceUnits);
+void dusk_vision_stereo_set_portal_eye_params(int32_t eye, float ex, float ey, float ez, float halfW, float halfH, float refDistance);
 void dusk_vision_stereo_clear_portal_eyes(void);
 
 int dusklight_vision_run(const char* isoPath, const char* userDir);
@@ -54,7 +54,7 @@ struct FrameUniforms {
     simd_float4x4 viewProj;
     simd_float4x4 model;
     simd_float4 lightDir;
-    simd_float4 timeAndMode; // x=time, y=eyeIndex, z=mode, w=flatHud
+    simd_float4 timeAndMode; // x=time, y=eyeIndex, z=mode, w=unused
 };
 
 static NSString* const kSceneShaderSource = @R"(
@@ -385,8 +385,8 @@ struct DuskVisionBridge {
     uint32_t height = 720;
 
     std::atomic<int32_t> renderMode{DUSK_VISION_MODE_2D};
-    std::atomic<float> stereoDepth{0.5f};
-    std::atomic<bool> flatHud{true};
+    std::atomic<float> stereoDepth{0.525f};
+    std::atomic<float> convergenceUnits{360.0f};
     std::atomic<bool> paused{false};
     std::atomic<uint64_t> frameIndex{0};
     std::atomic<double> fps{60.0};
@@ -396,9 +396,16 @@ struct DuskVisionBridge {
 
     std::mutex mutex;
     std::string discPath;
-    bool hasPortalMatrix[2] = {false, false};
-    simd_float4x4 portalView[2] = {matrix_identity_float4x4, matrix_identity_float4x4};
-    simd_float4x4 portalProj[2] = {matrix_identity_float4x4, matrix_identity_float4x4};
+    struct PortalEye {
+        float ex = 0.0f;
+        float ey = 0.0f;
+        float ez = 145.0f;
+        float halfW = 64.0f;
+        float halfH = 36.0f;
+        float refDistance = 145.0f;
+    };
+    bool hasPortalEye[2] = {false, false};
+    PortalEye portalEye[2] = {};
 
     bool setupMetal() {
         queue = [device newCommandQueue];
@@ -540,7 +547,7 @@ struct DuskVisionBridge {
         return true;
     }
 
-    void renderEyePass(id<MTLCommandBuffer> cmdBuf, int eye, simd_float4x4 viewMtx, simd_float4x4 projMtx, bool drawFlatHud) {
+    void renderEyePass(id<MTLCommandBuffer> cmdBuf, int eye, simd_float4x4 viewMtx, simd_float4x4 projMtx) {
         MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
         rpd.colorAttachments[0].texture = eyeColor[eye];
         rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -562,7 +569,7 @@ struct DuskVisionBridge {
         uEnv.viewProj = vp;
         uEnv.model = matrix_identity_float4x4;
         uEnv.lightDir = simd_make_float4(0.45f, 0.85f, 0.65f, 0.0f);
-        uEnv.timeAndMode = simd_make_float4((float)animTime, (float)eye, (float)renderMode.load(), flatHud.load() ? 1.0f : 0.0f);
+        uEnv.timeAndMode = simd_make_float4((float)animTime, (float)eye, (float)renderMode.load(), 1.0f);
 
         [enc setVertexBuffer:envVertexBuffer offset:0 atIndex:0];
         [enc setVertexBytes:&uEnv length:sizeof(uEnv) atIndex:1];
@@ -579,7 +586,7 @@ struct DuskVisionBridge {
         [enc setFragmentBytes:&uTri length:sizeof(uTri) atIndex:1];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:triforceVertexCount];
 
-        if (drawFlatHud && hudPipeline && hudVertexBuffer && hudVertexCount > 0) {
+        if (hudPipeline && hudVertexBuffer && hudVertexCount > 0) {
             [enc setRenderPipelineState:hudPipeline];
             [enc setDepthStencilState:hudDepthState];
             [enc setVertexBuffer:hudVertexBuffer offset:0 atIndex:0];
@@ -667,14 +674,15 @@ int32_t dusk_vision_bridge_get_render_mode(DuskVisionBridgeRef bridge) {
     return bridge ? bridge->renderMode.load(std::memory_order_acquire) : DUSK_VISION_MODE_2D;
 }
 
-void dusk_vision_bridge_set_stereo_params(DuskVisionBridgeRef bridge, float stereoDepth, bool flatHud) {
+void dusk_vision_bridge_set_stereo_params(DuskVisionBridgeRef bridge, float stereoDepth, float convergenceUnits) {
     if (!bridge) return;
-    float clamped = std::clamp(stereoDepth, 0.0f, 1.0f);
-    bridge->stereoDepth.store(clamped, std::memory_order_release);
-    bridge->flatHud.store(flatHud, std::memory_order_release);
+    float clampedDepth = std::clamp(stereoDepth, 0.0f, 1.0f);
+    float clampedConv = std::isfinite(convergenceUnits) ? std::clamp(convergenceUnits, 80.0f, 1200.0f) : 360.0f;
+    bridge->stereoDepth.store(clampedDepth, std::memory_order_release);
+    bridge->convergenceUnits.store(clampedConv, std::memory_order_release);
 #if defined(DUSK_HAS_NATIVE_ENGINE)
-    dusk_vision_stereo_set_depth(clamped);
-    dusk_vision_stereo_set_flat_hud(flatHud ? 1 : 0);
+    dusk_vision_stereo_set_depth(clampedDepth);
+    dusk_vision_stereo_set_convergence(clampedConv);
 #endif
 }
 
@@ -743,7 +751,7 @@ void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* pa
                 );
                 dusk_vision_stereo_set_mode(bridge->renderMode.load(std::memory_order_acquire));
                 dusk_vision_stereo_set_depth(bridge->stereoDepth.load(std::memory_order_acquire));
-                dusk_vision_stereo_set_flat_hud(bridge->flatHud.load(std::memory_order_acquire) ? 1 : 0);
+                dusk_vision_stereo_set_convergence(bridge->convergenceUnits.load(std::memory_order_acquire));
 
                 NSArray<NSURL*>* urls = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask];
                 std::string userDir = urls.firstObject ? std::string(urls.firstObject.path.UTF8String) : std::string();
@@ -780,40 +788,34 @@ uint64_t dusk_vision_bridge_get_native_frame_count(DuskVisionBridgeRef bridge) {
     return bridge ? bridge->nativeFrameCount.load(std::memory_order_acquire) : 0;
 }
 
-void dusk_vision_bridge_set_portal_eye_matrices(
+void dusk_vision_bridge_set_portal_eye_params(
     DuskVisionBridgeRef bridge,
     int32_t eye,
-    const float* viewColMajor16,
-    const float* projColMajor16
+    float ex,
+    float ey,
+    float ez,
+    float halfW,
+    float halfH,
+    float refDistance
 ) {
-    if (!bridge || eye < 0 || eye > 1 || !viewColMajor16 || !projColMajor16) return;
-    std::scoped_lock lock(bridge->mutex);
-    std::memcpy(&bridge->portalView[eye], viewColMajor16, sizeof(simd_float4x4));
-    std::memcpy(&bridge->portalProj[eye], projColMajor16, sizeof(simd_float4x4));
-    bridge->hasPortalMatrix[eye] = true;
+    if (!bridge || eye < 0 || eye > 1) return;
+    {
+        std::scoped_lock lock(bridge->mutex);
+        bridge->portalEye[eye] = DuskVisionBridge::PortalEye{ex, ey, ez, halfW, halfH, refDistance};
+        bridge->hasPortalEye[eye] = true;
+    }
 #if defined(DUSK_HAS_NATIVE_ENGINE)
-    // Convert column-major 4x4 view & proj into GameCube row-major 3x4 view & 4x4 proj
-    float viewRow3x4[12];
-    float projRow4x4[16];
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            viewRow3x4[r * 4 + c] = viewColMajor16[c * 4 + r];
-        }
-    }
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            projRow4x4[r * 4 + c] = projColMajor16[c * 4 + r];
-        }
-    }
-    dusk_vision_stereo_set_portal_eye(eye, viewRow3x4, projRow4x4);
+    dusk_vision_stereo_set_portal_eye_params(eye, ex, ey, ez, halfW, halfH, refDistance);
 #endif
 }
 
-void dusk_vision_bridge_clear_portal_eye_matrices(DuskVisionBridgeRef bridge) {
+void dusk_vision_bridge_clear_portal_eye_params(DuskVisionBridgeRef bridge) {
     if (!bridge) return;
-    std::scoped_lock lock(bridge->mutex);
-    bridge->hasPortalMatrix[0] = false;
-    bridge->hasPortalMatrix[1] = false;
+    {
+        std::scoped_lock lock(bridge->mutex);
+        bridge->hasPortalEye[0] = false;
+        bridge->hasPortalEye[1] = false;
+    }
 #if defined(DUSK_HAS_NATIVE_ENGINE)
     dusk_vision_stereo_clear_portal_eyes();
 #endif
@@ -964,12 +966,11 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
         const float nearZ = 0.1f;
         const float farZ = 40.0f;
         const float convergence = 3.0f;
-        const bool drawHud = bridge->flatHud.load(std::memory_order_acquire);
 
         if (mode == DUSK_VISION_MODE_2D) {
             simd_float4x4 view = makeTranslation(0.0f, -0.05f, 0.0f);
             simd_float4x4 proj = makePerspectiveOffAxis(fovY, aspect, nearZ, farZ, 0.0f, convergence);
-            bridge->renderEyePass(cmdBuf, 0, view, proj, drawHud);
+            bridge->renderEyePass(cmdBuf, 0, view, proj);
 
             // Copy Eye 0 -> Eye 1 so mono 2D mode has identical left & right textures
             id<MTLBlitCommandEncoder> blit = [cmdBuf blitCommandEncoder];
@@ -984,26 +985,39 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
                 destinationOrigin:MTLOriginMake(0, 0, 0)];
             [blit endEncoding];
         } else if (mode == DUSK_VISION_MODE_IMMERSIVE_PORTAL) {
-            simd_float4x4 v[2], p[2];
+            DuskVisionBridge::PortalEye pe[2];
             bool hasCustom[2];
             {
                 std::scoped_lock lock(bridge->mutex);
-                hasCustom[0] = bridge->hasPortalMatrix[0];
-                hasCustom[1] = bridge->hasPortalMatrix[1];
-                v[0] = bridge->portalView[0];
-                v[1] = bridge->portalView[1];
-                p[0] = bridge->portalProj[0];
-                p[1] = bridge->portalProj[1];
+                hasCustom[0] = bridge->hasPortalEye[0];
+                hasCustom[1] = bridge->hasPortalEye[1];
+                pe[0] = bridge->portalEye[0];
+                pe[1] = bridge->portalEye[1];
             }
             const float halfIpd = 0.032f * (0.5f + bridge->stereoDepth.load(std::memory_order_acquire));
             for (int eye = 0; eye < 2; ++eye) {
                 if (hasCustom[eye]) {
-                    bridge->renderEyePass(cmdBuf, eye, v[eye], p[eye], drawHud);
+                    // Fallback Metal scene is in metres (~1/100 TP units), standard Metal [0,1] depth.
+                    const float hw = std::max(pe[eye].halfW, 1.0f);
+                    const float hh = std::max(pe[eye].halfH, 1.0f);
+                    const float ez = std::max(pe[eye].ez, 5.0f);
+                    const float mScale = 0.01f;
+                    simd_float4x4 view = makeTranslation(
+                        -pe[eye].ex * mScale,
+                        -0.05f - pe[eye].ey * mScale,
+                        -(ez - pe[eye].refDistance) * mScale
+                    );
+                    simd_float4x4 proj{};
+                    proj.columns[0] = simd_make_float4(ez / hw, 0, 0, 0);
+                    proj.columns[1] = simd_make_float4(0, ez / hh, 0, 0);
+                    proj.columns[2] = simd_make_float4(-pe[eye].ex / hw, -pe[eye].ey / hh, farZ / (nearZ - farZ), -1.0f);
+                    proj.columns[3] = simd_make_float4(0, 0, (farZ * nearZ) / (nearZ - farZ), 0);
+                    bridge->renderEyePass(cmdBuf, eye, view, proj);
                 } else {
                     float eyeX = (eye == 0) ? -halfIpd : halfIpd;
                     simd_float4x4 view = makeTranslation(-eyeX, -0.05f, 0.0f);
                     simd_float4x4 proj = makePerspectiveOffAxis(fovY, aspect, nearZ, farZ, eyeX, convergence);
-                    bridge->renderEyePass(cmdBuf, eye, view, proj, drawHud);
+                    bridge->renderEyePass(cmdBuf, eye, view, proj);
                 }
             }
         } else {
@@ -1014,7 +1028,7 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
                 float eyeX = (eye == 0) ? -halfIpd : halfIpd;
                 simd_float4x4 view = makeTranslation(-eyeX, -0.05f, 0.0f);
                 simd_float4x4 proj = makePerspectiveOffAxis(fovY, aspect, nearZ, farZ, eyeX, convergence);
-                bridge->renderEyePass(cmdBuf, eye, view, proj, drawHud);
+                bridge->renderEyePass(cmdBuf, eye, view, proj);
             }
         }
 

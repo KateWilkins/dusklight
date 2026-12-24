@@ -89,4 +89,18 @@ final class PlayerModelTests: XCTestCase {
 
         XCTAssertThrowsError(try model.importDisc(from: URL(fileURLWithPath: "/tmp/readme.pdf")))
     }
+
+    func testStereoDefaultsAndConvergencePropagation() {
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest)
+
+        XCTAssertEqual(model.stereoDepth, 0.525, accuracy: 1e-6)
+        XCTAssertEqual(model.convergenceDistance, 360.0, accuracy: 1e-6)
+        XCTAssertEqual(model.portalWorldScale, 0.01, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastStereoDepth, 0.525, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastConvergenceDistance, 360.0, accuracy: 1e-6)
+
+        model.convergenceDistance = 480.0
+        XCTAssertEqual(guest.lastConvergenceDistance, 480.0, accuracy: 1e-6)
+    }
 }

@@ -1,26 +1,35 @@
-import Foundation
 import simd
 
-/// True per-eye stereo and off-axis 3D Portal projection math.
-///
-/// Unlike depth-buffer image warping, Dusklight renders two genuinely separate
-/// left/right eye views. In 3D Window mode each eye uses an asymmetric off-axis
-/// frustum derived from IPD and convergence distance; in Head-Tracked 3D Portal
-/// mode (SM64-Vision style), each eye uses the live CompositorServices projection
-/// and head-pose view matrix through the virtual glass placement:
-///
-///     Q_e = P_e * V_e * M_place * S
+/// Pure math for off-axis asymmetric frustum stereo and Kooima head-tracked 3D Portal rendering.
 public enum PortalProjectionMath {
-    public enum Eye: Int, CaseIterable, Sendable {
+    public enum Eye: Int, Sendable {
         case left = 0
         case right = 1
 
-        /// -1 for left eye, +1 for right eye.
         public var sign: Float { self == .left ? -1.0 : 1.0 }
     }
 
-    /// Computes a right-handed asymmetric perspective projection matrix (Metal NDC z in [0, 1])
-    /// for one eye in true per-eye 3D Window mode.
+    /// Portal-local eye position and portal rectangle dimensions in Twilight Princess game units.
+    public struct KooimaPortalEye: Equatable, Sendable {
+        public let ex: Float
+        public let ey: Float
+        public let ez: Float
+        public let halfWidth: Float
+        public let halfHeight: Float
+        public let refDistance: Float
+
+        public init(ex: Float, ey: Float, ez: Float, halfWidth: Float, halfHeight: Float, refDistance: Float) {
+            self.ex = ex
+            self.ey = ey
+            self.ez = ez
+            self.halfWidth = halfWidth
+            self.halfHeight = halfHeight
+            self.refDistance = refDistance
+        }
+    }
+
+    /// Off-axis asymmetric perspective projection matrix (Metal NDC: z in [0, 1], right-handed -Z forward).
+    /// Eliminates toe-in keystone distortion and aligns zero parallax at `convergenceMeters`.
     public static func asymmetricFrustum(
         eye: Eye,
         fovYRadians: Float,
@@ -30,72 +39,87 @@ public enum PortalProjectionMath {
         ipdMeters: Float,
         convergenceMeters: Float
     ) -> simd_float4x4 {
-        let safeNear = max(nearZ, 0.001)
-        let safeFar = max(farZ, safeNear + 0.01)
-        let safeConv = max(convergenceMeters, safeNear)
-        let halfHeight = safeNear * tan(fovYRadians * 0.5)
-        let halfWidth = halfHeight * max(aspect, 0.1)
+        let top = nearZ * tan(fovYRadians * 0.5)
+        let bottom = -top
+        let halfWidth = top * aspect
+        let frustumShift = -eye.sign * (ipdMeters * 0.5) * (nearZ / max(convergenceMeters, nearZ + 0.01))
+        let left = -halfWidth + frustumShift
+        let right = halfWidth + frustumShift
 
-        // Shift the frustum horizontally in the opposite direction of the eye offset
-        // so objects at convergenceMeters have zero screen disparity (sit on the glass).
-        let eyeOffset = eye.sign * (ipdMeters * 0.5)
-        let frustumShift = (eyeOffset * safeNear) / safeConv
+        let rl = right - left
+        let tb = top - bottom
+        let nf = nearZ - farZ
 
-        let left = -halfWidth - frustumShift
-        let right = halfWidth - frustumShift
-        let bottom = -halfHeight
-        let top = halfHeight
-
-        let xs = (2.0 * safeNear) / (right - left)
-        let ys = (2.0 * safeNear) / (top - bottom)
-        let a = (right + left) / (right - left)
-        let b = (top + bottom) / (top - bottom)
-        let zs = safeFar / (safeNear - safeFar)
-        let zt = (safeNear * safeFar) / (safeNear - safeFar)
-
-        return simd_float4x4(columns: (
-            SIMD4<Float>(xs, 0, 0, 0),
-            SIMD4<Float>(0, ys, 0, 0),
-            SIMD4<Float>(a, b, zs, -1),
-            SIMD4<Float>(0, 0, zt, 0)
-        ))
+        var m = simd_float4x4(0)
+        m.columns.0 = SIMD4<Float>((2.0 * nearZ) / rl, 0, 0, 0)
+        m.columns.1 = SIMD4<Float>(0, (2.0 * nearZ) / tb, 0, 0)
+        m.columns.2 = SIMD4<Float>((right + left) / rl, (top + bottom) / tb, farZ / nf, -1.0)
+        m.columns.3 = SIMD4<Float>(0, 0, (farZ * nearZ) / nf, 0)
+        return m
     }
 
-    /// Computes the horizontal eye translation matrix in camera space for 3D Window mode.
+    /// View-space horizontal eye offset translation for a given eye and IPD.
     public static func eyeViewOffset(eye: Eye, ipdMeters: Float) -> simd_float4x4 {
-        let tx = -eye.sign * (ipdMeters * 0.5)
-        return simd_float4x4(columns: (
-            SIMD4<Float>(1, 0, 0, 0),
-            SIMD4<Float>(0, 1, 0, 0),
-            SIMD4<Float>(0, 0, 1, 0),
-            SIMD4<Float>(tx, 0, 0, 1)
-        ))
+        var m = matrix_identity_float4x4
+        m.columns.3 = SIMD4<Float>(-eye.sign * ipdMeters * 0.5, 0, 0, 1)
+        return m
     }
 
-    /// Computes the SM64-Vision-style head-tracked portal projection matrix:
-    /// Q_e = eyeProjection * inverse(deviceTransform * eyeLocal) * portalPlacement * scale(worldScale)
-    public static func portalMatrix(
-        eyeProjection: simd_float4x4,
+    /// Transforms an eye's room-space position into the locked portal quad's local frame (in metres).
+    /// Portal local frame: +X right, +Y up, +Z normal pointing toward the viewer.
+    public static func portalLocalEyePosition(
+        deviceTransform: simd_float4x4,
+        eyeLocal: simd_float4x4,
+        portalPlacement: simd_float4x4
+    ) -> SIMD3<Float> {
+        let eyeWorld = deviceTransform * eyeLocal
+        let eyeWorldPos = SIMD4<Float>(eyeWorld.columns.3.x, eyeWorld.columns.3.y, eyeWorld.columns.3.z, 1.0)
+        let eyeLocalPos = portalPlacement.inverse * eyeWorldPos
+        return SIMD3<Float>(eyeLocalPos.x, eyeLocalPos.y, eyeLocalPos.z)
+    }
+
+    /// Computes Kooima off-axis portal eye parameters in Twilight Princess game units.
+    public static func kooimaPortalEye(
         deviceTransform: simd_float4x4,
         eyeLocal: simd_float4x4,
         portalPlacement: simd_float4x4,
-        worldScale: Float,
-        stereoScale: Float = 1.0
-    ) -> simd_float4x4 {
-        var scaledEyeLocal = eyeLocal
-        if stereoScale != 1.0 {
-            scaledEyeLocal.columns.3 = SIMD4<Float>(
-                eyeLocal.columns.3.x * stereoScale,
-                eyeLocal.columns.3.y * stereoScale,
-                eyeLocal.columns.3.z * stereoScale,
-                1.0
-            )
-        }
-        let eyeWorld = deviceTransform * scaledEyeLocal
-        let viewFromWorld = eyeWorld.inverse
-        let s = max(worldScale, 0.0001)
-        let scaleMtx = simd_float4x4(diagonal: SIMD4<Float>(s, s, s, 1.0))
-        return eyeProjection * viewFromWorld * portalPlacement * scaleMtx
+        portalHalfWidthMeters: Float,
+        portalHalfHeightMeters: Float,
+        spawnDistanceMeters: Float,
+        worldScale: Float
+    ) -> KooimaPortalEye {
+        let s = max(worldScale, 0.0005)
+        let localMeters = portalLocalEyePosition(
+            deviceTransform: deviceTransform,
+            eyeLocal: eyeLocal,
+            portalPlacement: portalPlacement
+        )
+        let minEzMeters: Float = 0.05
+        return KooimaPortalEye(
+            ex: localMeters.x / s,
+            ey: localMeters.y / s,
+            ez: max(localMeters.z, minEzMeters) / s,
+            halfWidth: max(portalHalfWidthMeters, 0.05) / s,
+            halfHeight: max(portalHalfHeightMeters, 0.05) / s,
+            refDistance: max(spawnDistanceMeters, 0.1) / s
+        )
+    }
+
+    /// Pure 6-parameter Kooima off-axis projection matrix in GameCube/GX [-1, 0] depth
+    /// (Near = -1, Far = 0, matching C_MTXFrustum / GXSetProjection so Aurora's UseReversedZ
+    /// row-2 negation yields [+1, 0] reversed-Z).
+    public static func kooimaGXFrustum(eye: KooimaPortalEye, nearZ: Float, farZ: Float) -> simd_float4x4 {
+        let hw = max(eye.halfWidth, 1.0)
+        let hh = max(eye.halfHeight, 1.0)
+        let ez = max(eye.ez, 5.0)
+        let invFN = 1.0 / (farZ - nearZ)
+
+        var m = simd_float4x4(0)
+        m.columns.0 = SIMD4<Float>(ez / hw, 0, 0, 0)
+        m.columns.1 = SIMD4<Float>(0, ez / hh, 0, 0)
+        m.columns.2 = SIMD4<Float>(-eye.ex / hw, -eye.ey / hh, -nearZ * invFN, -1.0)
+        m.columns.3 = SIMD4<Float>(0, 0, -(farZ * nearZ) * invFN, 0)
+        return m
     }
 
     /// Places a portal window directly in front of the user's head pose at a given distance.

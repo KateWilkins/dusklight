@@ -113,7 +113,11 @@ struct PlayWindow: View {
         // Back-aligned in depth: the glass is the back face, and the picture, the FPS
         // badge and the status items all sit just in front of it (see PlayLayout).
         SpatialContainer(alignment: .back) {
-            StereoScreenView(model: model)
+            if model.renderMode == .immersivePortal {
+                PortalActivePlaceholder(model: model)
+            } else {
+                StereoScreenView(model: model)
+            }
 
             // Its own view, so the once-a-second FPS change only redraws the badge,
             // not the Play window that owns the sheet.
@@ -239,5 +243,33 @@ private struct FpsBadge: View {
                 .padding(16)
                 .accessibilityIdentifier("hud.fps")
         }
+    }
+}
+
+/// Shown in the Play window while 3D Portal ImmersiveSpace owns rendering,
+/// preventing StereoScreenView from racing with PortalShellRenderer while keeping controls reachable.
+private struct PortalActivePlaceholder: View {
+    @Bindable var model: PlayerModel
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "view.3d")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.teal)
+            Text("3D Portal Active")
+                .font(.title2.weight(.semibold))
+            Text("Look ahead for the floating Twilight Princess portal.\nUse the side controls or Settings to adjust scale or switch modes.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            Button("Exit 3D Portal") {
+                model.renderMode = .stereoWindow
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("portal.exit")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial)
     }
 }
