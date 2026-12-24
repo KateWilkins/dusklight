@@ -36,6 +36,9 @@
 #include "m_Do/m_Do_graphic.h"
 #include "m_Do/m_Do_machine.h"
 #include "m_Do/m_Do_main.h"
+#if TARGET_PC
+#include "dusk/vision_stereo.hpp"
+#endif
 
 #if PLATFORM_WII || PLATFORM_SHIELD
 #include <revolution/sc.h>
@@ -2240,6 +2243,22 @@ int mDoGph_Painter() {
 
             GX_DEBUG_GROUP(dComIfGd_imageDrawShadow, camera_p->view.viewMtx);
 
+#if TARGET_PC
+            Mtx visionSavedViewMtx;
+            Mtx44 visionSavedProjMtx;
+            cMtx_copy(camera_p->view.viewMtx, visionSavedViewMtx);
+            std::memcpy(visionSavedProjMtx, camera_p->view.projMtx, sizeof(Mtx44));
+            const int visionEyeCount = dusk::vision::eye_count();
+            for (int visionEye = 0; visionEye < visionEyeCount; ++visionEye) {
+                if (visionEyeCount > 1) {
+                    const auto eyeMats = dusk::vision::compute_eye_matrices(
+                        visionEye, visionSavedViewMtx, visionSavedProjMtx);
+                    std::memcpy(camera_p->view.viewMtx, eyeMats.viewMtx, sizeof(Mtx));
+                    std::memcpy(camera_p->view.projMtx, eyeMats.projMtx, sizeof(Mtx44));
+                    dusk::vision::begin_eye_pass(visionEye);
+                }
+#endif
+
             #if DEBUG
             // "drawing Shadow Texture (Rendering)"
             fapGm_HIO_c::stopCpuTimer("影テクスチャー描画（レンダリング）");
@@ -2686,6 +2705,14 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::stopCpuTimer("カラーフェード描画（レンダリング）");
                 #endif
             }
+#if TARGET_PC
+                if (visionEyeCount > 1) {
+                    dusk::vision::end_eye_pass(visionEye);
+                    cMtx_copy(visionSavedViewMtx, camera_p->view.viewMtx);
+                    std::memcpy(camera_p->view.projMtx, visionSavedProjMtx, sizeof(Mtx44));
+                }
+            }
+#endif
         }
     }
 

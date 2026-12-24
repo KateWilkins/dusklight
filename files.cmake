@@ -1557,6 +1557,8 @@ set(DUSK_FILES
         src/dusk/mouse.cpp
         src/dusk/presentation.cpp
         src/dusk/presentation.hpp
+        src/dusk/vision_stereo.cpp
+        src/dusk/vision_stereo.hpp
         src/dusk/scope_guard.hpp
         src/dusk/save_manager.cpp
         src/dusk/save_manager.hpp

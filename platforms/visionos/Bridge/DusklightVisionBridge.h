@@ -1,0 +1,65 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct DuskVisionBridge* DuskVisionBridgeRef;
+
+// Render modes matching Swift RenderMode and dusk::vision::StereoMode
+enum {
+    DUSK_VISION_MODE_2D = 0,
+    DUSK_VISION_MODE_STEREO_WINDOW = 1,
+    DUSK_VISION_MODE_IMMERSIVE_PORTAL = 2,
+};
+
+DuskVisionBridgeRef dusk_vision_bridge_create(void* mtlDevice, uint32_t width, uint32_t height);
+void dusk_vision_bridge_destroy(DuskVisionBridgeRef bridge);
+
+void dusk_vision_bridge_set_render_mode(DuskVisionBridgeRef bridge, int32_t mode);
+int32_t dusk_vision_bridge_get_render_mode(DuskVisionBridgeRef bridge);
+
+void dusk_vision_bridge_set_stereo_params(DuskVisionBridgeRef bridge, float stereoDepth, bool flatHud);
+void dusk_vision_bridge_set_paused(DuskVisionBridgeRef bridge, bool paused);
+bool dusk_vision_bridge_is_paused(DuskVisionBridgeRef bridge);
+
+void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path);
+bool dusk_vision_bridge_has_disc(DuskVisionBridgeRef bridge);
+
+// Supply column-major 4x4 view and projection matrices for eye (0 = left, 1 = right) in Portal mode.
+void dusk_vision_bridge_set_portal_eye_matrices(
+    DuskVisionBridgeRef bridge,
+    int32_t eye,
+    const float* viewColMajor16,
+    const float* projColMajor16
+);
+void dusk_vision_bridge_clear_portal_eye_matrices(DuskVisionBridgeRef bridge);
+
+// Render one frame into the offscreen Left and Right eye Metal textures.
+// Returns true if a new frame was rendered.
+bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeconds);
+
+// Returns an unretained (__bridge void*) id<MTLTexture> for eye 0 (Left) or 1 (Right).
+void* dusk_vision_bridge_get_eye_texture(DuskVisionBridgeRef bridge, int32_t eye);
+uint32_t dusk_vision_bridge_get_width(DuskVisionBridgeRef bridge);
+uint32_t dusk_vision_bridge_get_height(DuskVisionBridgeRef bridge);
+uint64_t dusk_vision_bridge_get_frame_index(DuskVisionBridgeRef bridge);
+double dusk_vision_bridge_get_fps(DuskVisionBridgeRef bridge);
+
+// Save current rendered frame as PNG (mono or side-by-side stereo).
+bool dusk_vision_bridge_save_screenshot(DuskVisionBridgeRef bridge, const char* filePath, bool spatialSideBySide);
+
+// Compute mean absolute RGB difference [0..1] between Left and Right eye textures
+// on a downsampled grid (proves true per-eye stereo disparity > 0 in 3D, == 0 in 2D).
+float dusk_vision_bridge_compare_eyes_l1(DuskVisionBridgeRef bridge);
+
+// Ensure Dusklight ConfigPath-compatible directories exist under documentsPath:
+// texture_replacements/, mods/, Disc/, Screenshots/
+bool dusk_vision_bridge_ensure_mod_dirs(const char* documentsPath);
+
+#ifdef __cplusplus
+}
+#endif

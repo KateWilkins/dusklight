@@ -13,6 +13,7 @@ settings:
     TARGETED_DEVICE_FAMILY: "7"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CLANG_CXX_LANGUAGE_STANDARD: "c++20"
 
 targets:
   DusklightVision:
@@ -20,6 +21,7 @@ targets:
     platform: visionOS
     sources:
       - path: Sources
+      - path: Bridge
     info:
       path: Config/Info.plist
     settings:
@@ -28,6 +30,7 @@ targets:
         PRODUCT_NAME: DusklightVision
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: Bridge/DusklightVisionBridge.h
     scheme:
       testTargets:
         - DusklightVisionTests

@@ -3,7 +3,11 @@ import SwiftUI
 
 @main
 struct DusklightVisionApp: App {
-    @State private var model = PlayerModel()
+    @State private var model: PlayerModel = {
+        let isUITesting = ProcessInfo.processInfo.arguments.contains("-UITesting")
+        let guest: DusklightEngineGuest = isUITesting ? MockDusklightGuest() : NativeDusklightGuest()
+        return PlayerModel(guest: guest)
+    }()
 
     var body: some Scene {
         Window("Play", id: SceneID.play) {
@@ -13,7 +17,7 @@ struct DusklightVisionApp: App {
 
         ImmersiveSpace(id: SceneID.portal) {
             CompositorLayer(configuration: PortalLayerConfiguration()) { layerRenderer in
-                let renderer = PortalShellRenderer(layerRenderer: layerRenderer)
+                let renderer = PortalShellRenderer(layerRenderer: layerRenderer, model: model)
                 renderer.start()
             }
         }
