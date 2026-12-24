@@ -38,6 +38,7 @@ final class PortalShellRenderer {
     // Room-locked portal transform; captured on first live DeviceAnchor (or simulator fallback).
     private var lockedPortalPlacement: simd_float4x4?
     private var framesWithoutAnchor: Int = 0
+    private var reportedIpd = false
     private var lastFpsPublish: CFTimeInterval = 0
     private var lastPublishedFps: Int = -1
 
@@ -251,6 +252,23 @@ final class PortalShellRenderer {
                 lockedPortalPlacement = p
             }
             portalPlacement = p
+        }
+
+        // The portal's per-eye views carry the headset's real eye separation; cache it once
+        // per run so 3D Window uses the same IPD without needing its own probe.
+        if !reportedIpd && drawable.views.count >= 2 {
+            let a = drawable.views[0].transform.columns.3
+            let b = drawable.views[1].transform.columns.3
+            let ipd = Double(simd_distance(SIMD3<Float>(a.x, a.y, a.z), SIMD3<Float>(b.x, b.y, b.z)))
+            if ipd.isFinite && ipd > 0.02 && ipd < 0.2 {
+                reportedIpd = true
+                let m = model
+                Task { @MainActor in
+                    if !m.hasMeasuredIpd {
+                        m.applyMeasuredIpd(ipd)
+                    }
+                }
+            }
         }
 
         // Compute per-eye Kooima off-axis portal parameters & render Left/Right eyes in NativeDusklightGuest

@@ -31,30 +31,15 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.renderMode")
 
                     if model.renderMode == .stereoWindow {
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text("Stereo Depth")
-                                Spacer()
-                                Text(String(format: "%.1f cm IPD", model.stereoDepth * 12.0))
-                                    .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(value: $model.stereoDepth, in: 0...1) {
-                                Text("Stereo Depth")
-                            } minimumValueLabel: {
-                                Text("Subtle").font(.footnote).foregroundStyle(.secondary)
-                            } maximumValueLabel: {
-                                Text("Deep").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            .labelsHidden()
-                            .accessibilityIdentifier("settings.stereoDepth")
-                        }
+                        // Eye separation is the headset's own IPD, measured automatically; no manual slider.
+                        LabeledContent("Headset IPD", value: model.headsetIpdDescription)
+                            .accessibilityIdentifier("settings.headsetIpd")
 
                         VStack(alignment: .leading) {
                             HStack {
                                 Text("Convergence")
                                 Spacer()
-                                Text("(Int(model.convergenceDistance.rounded())) u")
+                                Text("\(Int(model.convergenceDistance.rounded())) u")
                                     .font(.footnote.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }

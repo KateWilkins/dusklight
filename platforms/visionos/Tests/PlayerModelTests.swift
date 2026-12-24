@@ -103,4 +103,56 @@ final class PlayerModelTests: XCTestCase {
         model.convergenceDistance = 480.0
         XCTAssertEqual(guest.lastConvergenceDistance, 480.0, accuracy: 1e-6)
     }
+
+    func testHeadsetIpdDefaultsToHumanScale() {
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest)
+
+        XCTAssertEqual(model.measuredIpdMeters, 0.063, accuracy: 1e-9)
+        XCTAssertFalse(model.hasMeasuredIpd)
+        XCTAssertFalse(model.isProbingIpd)
+        XCTAssertEqual(model.stereoDepth, 0.525, accuracy: 1e-6)
+        XCTAssertEqual(model.headsetIpdDescription, "63.0 mm (default)")
+        XCTAssertFalse(model.needsIpdProbe, "2D Window should not probe")
+
+        model.renderMode = .stereoWindow
+        XCTAssertTrue(model.needsIpdProbe)
+        model.beginIpdProbe()
+        XCTAssertTrue(model.isProbingIpd)
+        XCTAssertFalse(model.needsIpdProbe, "Probe runs at most once per run")
+    }
+
+    func testMeasuredIpdDrivesStereoDepthAndPropagatesToBridge() {
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest)
+        model.renderMode = .stereoWindow
+
+        model.applyMeasuredIpd(0.0654)
+        XCTAssertTrue(model.hasMeasuredIpd)
+        XCTAssertEqual(model.measuredIpdMeters, 0.0654, accuracy: 1e-9)
+        XCTAssertEqual(model.stereoDepth, 0.0654 / 0.12, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastStereoDepth, 0.0654 / 0.12, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastRenderMode, .stereoWindow)
+        XCTAssertEqual(model.headsetIpdDescription, "65.4 mm")
+        XCTAssertFalse(model.needsIpdProbe)
+    }
+
+    func testMeasuredIpdIsClampedToAdultRange() {
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest)
+
+        model.applyMeasuredIpd(0.030)
+        XCTAssertEqual(model.measuredIpdMeters, 0.045, accuracy: 1e-9)
+        XCTAssertEqual(guest.lastStereoDepth, 0.045 / 0.12, accuracy: 1e-6)
+
+        model.applyMeasuredIpd(0.120)
+        XCTAssertEqual(model.measuredIpdMeters, 0.085, accuracy: 1e-9)
+        XCTAssertEqual(guest.lastStereoDepth, 0.085 / 0.12, accuracy: 1e-6)
+
+        // Invalid readings are ignored and leave the last good value.
+        model.applyMeasuredIpd(.nan)
+        model.applyMeasuredIpd(0)
+        model.applyMeasuredIpd(-0.06)
+        XCTAssertEqual(model.measuredIpdMeters, 0.085, accuracy: 1e-9)
+    }
 }

@@ -1,3 +1,5 @@
+import Metal
+import simd
 import CompositorServices
 import SwiftUI
 import UniformTypeIdentifiers
@@ -63,6 +65,14 @@ struct DusklightVisionApp: App {
             }
         }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
+
+        // Invisible one-frame space: reads the distance between the two eye views, then closes.
+        ImmersiveSpace(id: SceneID.ipdProbe) {
+            CompositorLayer(configuration: IpdProbeLayerConfiguration()) { layerRenderer in
+                IpdProbeRenderer(layerRenderer: layerRenderer, model: model).start()
+            }
+        }
+        .immersionStyle(selection: .constant(.mixed), in: .mixed)
     }
 }
 
@@ -72,7 +82,12 @@ struct PlayWindow: View {
     @State private var shaper = WindowShaper()
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
-    @State private var immersiveOpen = false
+    /// Which ImmersiveSpace this window currently has open, if any.
+    private enum OpenSpace { case none, portal, ipdProbe }
+    @State private var openSpace: OpenSpace = .none
+    /// Serialises immersive-space transitions so a probe and the portal never race.
+    @State private var spaceSyncRunning = false
+    @State private var spaceSyncPending = false
 
     private var isUITesting: Bool {
         let args = ProcessInfo.processInfo.arguments
@@ -177,28 +192,78 @@ struct PlayWindow: View {
         }
         .preferredSurroundingsEffect(model.dimming.effect)
         .task {
-            guard !isUITesting else { return }
-            if model.renderMode == .immersivePortal && !immersiveOpen {
-                let result = await openImmersiveSpace(id: SceneID.portal)
-                if case .opened = result {
-                    immersiveOpen = true
+            await syncImmersiveSpaces()
+        }
+        .onChange(of: model.renderMode) { _, _ in
+            Task { await syncImmersiveSpaces() }
+        }
+    }
+
+    /// Keeps the open ImmersiveSpace in step with renderMode:
+    /// - 3D Portal: the portal space is open.
+    /// - 3D Window: if the headset IPD is not known yet, briefly open the IPD probe, then close it.
+    /// - otherwise: nothing is open.
+    /// Never changes renderMode itself.
+    @MainActor
+    private func syncImmersiveSpaces() async {
+        guard !isUITesting else { return }
+        if spaceSyncRunning {
+            spaceSyncPending = true
+            return
+        }
+        spaceSyncRunning = true
+        defer { spaceSyncRunning = false }
+        repeat {
+            spaceSyncPending = false
+            await reconcileImmersiveSpaces()
+        } while spaceSyncPending
+    }
+
+    @MainActor
+    private func reconcileImmersiveSpaces() async {
+        if model.renderMode == .immersivePortal {
+            if openSpace == .ipdProbe {
+                await dismissImmersiveSpace()
+                openSpace = .none
+                model.isProbingIpd = false
+            }
+            if openSpace == .none {
+                if case .opened = await openImmersiveSpace(id: SceneID.portal) {
+                    openSpace = .portal
                 }
             }
+            return
         }
-        .onChange(of: model.renderMode) { _, newMode in
-            guard !isUITesting else { return }
-            Task {
-                if newMode == .immersivePortal && !immersiveOpen {
-                    let result = await openImmersiveSpace(id: SceneID.portal)
-                    if case .opened = result {
-                        immersiveOpen = true
-                    }
-                } else if newMode != .immersivePortal && immersiveOpen {
-                    await dismissImmersiveSpace()
-                    immersiveOpen = false
-                }
-            }
+
+        if openSpace == .portal {
+            await dismissImmersiveSpace()
+            openSpace = .none
         }
+
+        guard model.needsIpdProbe, openSpace == .none else { return }
+
+        model.beginIpdProbe()
+        guard case .opened = await openImmersiveSpace(id: SceneID.ipdProbe) else {
+            // Simulator or visionOS refused the space: keep the 6.3 cm default.
+            model.isProbingIpd = false
+            return
+        }
+        openSpace = .ipdProbe
+
+        // Wait for the probe to report, the user to switch modes, or the 2 s safety timeout.
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline,
+              !model.ipdProbeFinished,
+              !model.hasMeasuredIpd,
+              model.renderMode == .stereoWindow {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+
+        if openSpace == .ipdProbe {
+            await dismissImmersiveSpace()
+            openSpace = .none
+        }
+        model.isProbingIpd = false
     }
 }
 
@@ -271,5 +336,123 @@ private struct PortalActivePlaceholder: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
+    }
+}
+
+/// Layer configuration for the IPD probe: same stereo layout choice as the portal.
+struct IpdProbeLayerConfiguration: CompositorLayerConfiguration {
+    func makeConfiguration(capabilities: LayerRenderer.Capabilities, configuration: inout LayerRenderer.Configuration) {
+        configuration.colorFormat = .rgba16Float
+        configuration.depthFormat = .depth32Float
+        configuration.layout = capabilities.supportedLayouts(options: []).contains(.layered) ? .layered : .dedicated
+    }
+}
+
+/// Renders fully transparent frames in a mixed ImmersiveSpace just long enough to read
+/// the distance between the left and right eye views, which is the headset's IPD.
+final class IpdProbeRenderer {
+    private let layerRenderer: LayerRenderer
+    private let commandQueue: MTLCommandQueue
+    private let model: PlayerModel
+
+    init(layerRenderer: LayerRenderer, model: PlayerModel) {
+        self.layerRenderer = layerRenderer
+        self.commandQueue = layerRenderer.device.makeCommandQueue()!
+        self.model = model
+    }
+
+    func start() {
+        let thread = Thread { [self] in
+            self.run()
+        }
+        thread.name = "dusklight.ipd.probe"
+        thread.start()
+    }
+
+    private func run() {
+        let deadline = Date().addingTimeInterval(1.8)
+        while Date() < deadline {
+            switch layerRenderer.state {
+            case .paused:
+                layerRenderer.waitUntilRunning()
+            case .running:
+                if autoreleasepool(invoking: { renderFrameAndMeasure() }) {
+                    finish()
+                    return
+                }
+            case .invalidated:
+                finish()
+                return
+            @unknown default:
+                finish()
+                return
+            }
+        }
+        finish()
+    }
+
+    /// Returns true once a stereo drawable was seen (whether or not the IPD looked plausible).
+    private func renderFrameAndMeasure() -> Bool {
+        guard let frame = layerRenderer.queryNextFrame() else { return false }
+        frame.startUpdate()
+        frame.endUpdate()
+        frame.startSubmission()
+
+        let drawables = frame.queryDrawables()
+        guard !drawables.isEmpty, let commandBuffer = commandQueue.makeCommandBuffer() else {
+            frame.endSubmission()
+            return false
+        }
+
+        // Collect every eye position (device space). Layered layout has both views in one
+        // drawable; dedicated layout has one view per drawable.
+        var eyePositions: [SIMD3<Float>] = []
+        for drawable in drawables {
+            for view in drawable.views {
+                let c = view.transform.columns.3
+                eyePositions.append(SIMD3<Float>(c.x, c.y, c.z))
+            }
+            clearTransparent(drawable: drawable, commandBuffer: commandBuffer)
+            drawable.encodePresent(commandBuffer: commandBuffer)
+        }
+        commandBuffer.commit()
+        frame.endSubmission()
+
+        guard eyePositions.count >= 2 else { return false }
+        let ipd = Double(simd_distance(eyePositions[0], eyePositions[1]))
+        if ipd.isFinite && ipd > 0.02 && ipd < 0.2 {
+            let m = model
+            Task { @MainActor in
+                m.applyMeasuredIpd(ipd)
+                m.ipdProbeFinished = true
+            }
+        }
+        return true
+    }
+
+    private func clearTransparent(drawable: LayerRenderer.Drawable, commandBuffer: MTLCommandBuffer) {
+        for (index, texture) in drawable.colorTextures.enumerated() {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].storeAction = .store
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            if index < drawable.depthTextures.count {
+                pass.depthAttachment.texture = drawable.depthTextures[index]
+                pass.depthAttachment.loadAction = .clear
+                pass.depthAttachment.storeAction = .dontCare
+                pass.depthAttachment.clearDepth = 0.0
+            }
+            if let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
+                enc.endEncoding()
+            }
+        }
+    }
+
+    private func finish() {
+        let m = model
+        Task { @MainActor in
+            m.ipdProbeFinished = true
+        }
     }
 }

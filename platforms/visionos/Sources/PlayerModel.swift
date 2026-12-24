@@ -5,6 +5,8 @@ import SwiftUI
 public enum SceneID {
     public static let play = "play"
     public static let portal = "portal"
+    /// One-frame mixed ImmersiveSpace used only to read the headset's real IPD.
+    public static let ipdProbe = "ipd-probe"
 }
 
 public enum PlayMode: String, Equatable, Sendable, Identifiable {
@@ -194,8 +196,56 @@ public final class PlayerModel {
 
     public private(set) var lastStereoMode: RenderMode = .stereoWindow
 
-    public var stereoDepth: Double = 0.525 {
-        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance) }
+    /// Default human eye separation used until the headset's real IPD has been measured.
+    public static let defaultIpdMeters: Double = 0.063
+    /// Sanity bounds for a measured adult IPD.
+    public static let ipdRangeMeters: ClosedRange<Double> = 0.045...0.085
+    /// vision_stereo.cpp maps stereoDepth 0...1 to 0...12 TP units of full eye separation,
+    /// and 1 TP unit is ~1 cm, so stereoDepth 1.0 == 0.12 m.
+    public static let stereoDepthFullScaleMeters: Double = 0.12
+
+    /// Headset interpupillary distance in metres. Starts at the 6.3 cm default and is
+    /// replaced by the Vision Pro's own eye separation once it has been measured.
+    public private(set) var measuredIpdMeters: Double = PlayerModel.defaultIpdMeters
+    public private(set) var hasMeasuredIpd: Bool = false
+    /// True while the one-frame IPD probe ImmersiveSpace is open.
+    public var isProbingIpd: Bool = false
+    /// Set by the probe renderer when it has finished (measured or gave up), so the
+    /// Play window can dismiss the probe space without waiting for the safety timeout.
+    public var ipdProbeFinished: Bool = false
+    /// The probe runs at most once per app run.
+    public private(set) var ipdProbeAttempted: Bool = false
+
+    /// 3D Window stereo separation, 0...1, derived from the headset IPD so it cannot drift.
+    public var stereoDepth: Double {
+        min(max(measuredIpdMeters / Self.stereoDepthFullScaleMeters, 0.0), 1.0)
+    }
+
+    /// Read-only Settings text, e.g. "63.4 mm" or "63.0 mm (default)".
+    public var headsetIpdDescription: String {
+        let mm = String(format: "%.1f mm", measuredIpdMeters * 1000.0)
+        return hasMeasuredIpd ? mm : "\(mm) (default)"
+    }
+
+    /// Whether entering 3D Window should open the one-frame IPD probe.
+    public var needsIpdProbe: Bool {
+        renderMode == .stereoWindow && !hasMeasuredIpd && !isProbingIpd && !ipdProbeAttempted
+    }
+
+    public func beginIpdProbe() {
+        ipdProbeAttempted = true
+        ipdProbeFinished = false
+        isProbingIpd = true
+    }
+
+    /// Records the headset's measured eye separation (metres), clamped to a sane adult range,
+    /// and pushes the matching stereo depth to the engine immediately.
+    public func applyMeasuredIpd(_ meters: Double) {
+        guard meters.isFinite, meters > 0 else { return }
+        let clamped = min(max(meters, Self.ipdRangeMeters.lowerBound), Self.ipdRangeMeters.upperBound)
+        measuredIpdMeters = clamped
+        hasMeasuredIpd = true
+        guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
     }
 
     /// 3D Window convergence plane distance in Twilight Princess game units (~1 unit = 1 cm).
