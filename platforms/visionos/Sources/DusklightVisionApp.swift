@@ -21,6 +21,12 @@ struct DusklightVisionApp: App {
             if let dvdIdx = args.firstIndex(of: "--dvd"), dvdIdx + 1 < args.count {
                 discPath = args[dvdIdx + 1]
             }
+            if discPath == nil || discPath?.isEmpty == true {
+                // No disc passed on the command line: fall back to a disc image
+                // placed in the app's Documents folder (e.g. copied from the Mac
+                // with devicectl, or via the Files app).
+                discPath = Self.discInDocuments()?.path
+            }
             if let discPath, !discPath.isEmpty, FileManager.default.fileExists(atPath: discPath) {
                 let url = URL(fileURLWithPath: discPath)
                 _ = try? m.importDisc(from: url)
@@ -28,6 +34,20 @@ struct DusklightVisionApp: App {
         }
         return m
     }()
+
+    /// First .iso/.rvz/.gcm found directly in the app's Documents directory, if any.
+    static func discInDocuments() -> URL? {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let items = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) else {
+            return nil
+        }
+        let exts: Set<String> = ["iso", "rvz", "gcm"]
+        return items
+            .filter { exts.contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .first
+    }
 
     var body: some Scene {
         Window("Play", id: SceneID.play) {
