@@ -1,5 +1,6 @@
 import CompositorServices
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct DusklightVisionApp: App {
@@ -74,7 +75,9 @@ struct PlayWindow: View {
     @State private var immersiveOpen = false
 
     private var isUITesting: Bool {
-        ProcessInfo.processInfo.arguments.contains("-UITesting")
+        let args = ProcessInfo.processInfo.arguments
+        // -UITestControls shows the in-window test controls while the real engine runs.
+        return args.contains("-UITesting") || args.contains("-UITestControls")
     }
 
     /// Overlays stand just in front of the picture, which is 1 mm in front of the glass.
@@ -91,24 +94,33 @@ struct PlayWindow: View {
         return dz - PlayLayout.trayStandoff * (1 - t)
     }
 
+    private static let modImportTypes: [UTType] = [
+        UTType(filenameExtension: "dusk") ?? .zip,
+        .folder
+    ]
+
+    private static let discImportTypes: [UTType] = [
+        UTType(filenameExtension: "iso") ?? .data,
+        UTType(filenameExtension: "rvz") ?? .data,
+        UTType(filenameExtension: "gcm") ?? .data
+    ]
+
+    private var importerTypes: [UTType] {
+        model.pendingImport == .disc ? Self.discImportTypes : Self.modImportTypes
+    }
+
     var body: some View {
         // Back-aligned in depth: the glass is the back face, and the picture, the FPS
         // badge and the status items all sit just in front of it (see PlayLayout).
         SpatialContainer(alignment: .back) {
             StereoScreenView(model: model)
 
-            if model.showFps {
-                Text("\(Int(model.fps)) FPS")
-                    .font(.caption.monospacedDigit())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(16)
-                    .accessibilityIdentifier("hud.fps")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .frame(depth: PlayLayout.sceneDepth, alignment: .back)
-                    .offset(z: overlayZ)
-            }
+            // Its own view, so the once-a-second FPS change only redraws the badge,
+            // not the Play window that owns the sheet.
+            FpsBadge(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(depth: PlayLayout.sceneDepth, alignment: .back)
+                .offset(z: overlayZ)
 
             // Deterministic state readout + in-window controls for simulator XCUITests
             // (mirrors nxnative-avp VisionShellUITests pattern because visionOS ornament
@@ -138,14 +150,26 @@ struct PlayWindow: View {
                 // visionOS floats an ornament in front of its anchor; pull it back onto the glass plane.
                 .offset(z: trayZ)
         }
-        .sheet(isPresented: $model.settingsPresented) {
-            SettingsView(model: model)
+        // One sheet for Settings, Mods and disc setup. Switching between them (e.g.
+        // Settings -> Mods) swaps the content inside the same presented sheet instead of
+        // dismissing one sheet modifier and presenting another.
+        .sheet(item: $model.presentedSheet, onDismiss: {
+            model.sheetDidDismiss()
+        }) { sheet in
+            PlaySheetContent(model: model, initial: sheet)
         }
-        .sheet(isPresented: $model.modsPresented) {
-            ModsView(model: model)
+        // File importers live on the Play window, not inside a sheet. They open only
+        // after the requesting sheet has closed, and that sheet reopens afterwards.
+        .fileImporter(
+            isPresented: $model.importerPresented,
+            allowedContentTypes: importerTypes
+        ) { result in
+            model.finishImport(result)
         }
-        .sheet(isPresented: $model.discSetupPresented) {
-            DiscSetupView(model: model)
+        .onChange(of: model.importerPresented) { _, presented in
+            if !presented {
+                model.importerDidDismiss()
+            }
         }
         .preferredSurroundingsEffect(model.dimming.effect)
         .task {
@@ -170,6 +194,50 @@ struct PlayWindow: View {
                     immersiveOpen = false
                 }
             }
+        }
+    }
+}
+
+/// Picks the content of the single Play-window sheet from the model.
+private struct PlaySheetContent: View {
+    @Bindable var model: PlayerModel
+    let initial: PlayMode
+    @State private var lastShown: PlayMode?
+
+    var body: some View {
+        // While dismissing, mode is already .play; keep showing the sheet that was open.
+        let shown = model.mode == .play ? (lastShown ?? initial) : model.mode
+        Group {
+        switch shown {
+        case .settings:
+            SettingsView(model: model)
+        case .mods:
+            ModsView(model: model)
+        case .discSetup:
+            DiscSetupView(model: model)
+        case .play:
+            Color.clear
+        }
+        }
+        .onChange(of: model.mode, initial: true) { _, mode in
+            if mode != .play { lastShown = mode }
+        }
+    }
+}
+
+/// FPS readout. Reads model.fps here so only this view observes it.
+private struct FpsBadge: View {
+    let model: PlayerModel
+
+    var body: some View {
+        if model.showFps {
+            Text("\(Int(model.fps)) FPS")
+                .font(.caption.monospacedDigit())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(16)
+                .accessibilityIdentifier("hud.fps")
         }
     }
 }

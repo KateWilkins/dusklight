@@ -1,18 +1,9 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Prompts the user to import their own dumped Twilight Princess .iso or .rvz image.
 /// No Nintendo assets or ROMs are bundled with Dusklight.
 struct DiscSetupView: View {
     @Bindable var model: PlayerModel
-    @State private var showingImporter = false
-    @State private var errorMessage: String?
-
-    private static let discTypes: [UTType] = [
-        UTType(filenameExtension: "iso") ?? .data,
-        UTType(filenameExtension: "rvz") ?? .data,
-        UTType(filenameExtension: "gcm") ?? .data
-    ]
 
     var body: some View {
         NavigationStack {
@@ -28,12 +19,13 @@ struct DiscSetupView: View {
                     }
 
                     Button("Import .iso or .rvz Disc Image…") {
-                        showingImporter = true
+                        // The Play window closes this sheet, presents the importer, then reopens this sheet.
+                        model.requestDiscImport()
                     }
                     .accessibilityIdentifier("disc.import")
                 }
 
-                if let errorMessage {
+                if let errorMessage = model.discImportError {
                     Section {
                         Text(errorMessage)
                             .foregroundStyle(.red)
@@ -53,19 +45,6 @@ struct DiscSetupView: View {
                         model.closeSheet()
                     }
                     .accessibilityIdentifier("disc.done")
-                }
-            }
-            .fileImporter(isPresented: $showingImporter, allowedContentTypes: Self.discTypes) { result in
-                switch result {
-                case .success(let url):
-                    do {
-                        _ = try model.importDisc(from: url)
-                        errorMessage = nil
-                    } catch {
-                        errorMessage = error.localizedDescription
-                    }
-                case .failure(let error):
-                    errorMessage = error.localizedDescription
                 }
             }
         }

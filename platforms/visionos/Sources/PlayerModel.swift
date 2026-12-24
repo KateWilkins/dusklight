@@ -7,7 +7,11 @@ public enum SceneID {
     public static let portal = "portal"
 }
 
-public enum PlayMode: Equatable, Sendable {
+public enum PlayMode: String, Equatable, Sendable, Identifiable {
+    /// Constant on purpose: every sheet is the same presented sheet, so switching
+    /// Settings -> Mods changes the content without dismissing and re-presenting.
+    public var id: String { "play-sheet" }
+
     case play
     case settings
     case mods
@@ -217,20 +221,29 @@ public final class PlayerModel {
         }
     }
 
-    public var settingsPresented: Bool {
-        get { mode == .settings }
-        set { mode = newValue ? .settings : .play }
+    /// Which file importer the Play window should present, if any.
+    public enum ImportRequest: Equatable, Sendable {
+        case mod
+        case disc
     }
 
-    public var modsPresented: Bool {
-        get { mode == .mods }
-        set { mode = newValue ? .mods : .play }
+    /// Single source of truth for the one Play-window sheet. Nil means no sheet.
+    /// SwiftUI writes nil here when the sheet is dismissed (Done, or the system close).
+    public var presentedSheet: PlayMode? {
+        get { mode == .play ? nil : mode }
+        set { mode = newValue ?? .play }
     }
 
-    public var discSetupPresented: Bool {
-        get { mode == .discSetup }
-        set { mode = newValue ? .discSetup : .play }
-    }
+    /// Set when the + (mods) or disc import button asks for a file importer.
+    /// The importer is presented by the Play window, and only after the sheet has closed,
+    /// so the importer is never nested inside the sheet.
+    public private(set) var pendingImport: ImportRequest?
+    /// Sheet to bring back once the importer finishes or is cancelled.
+    private var sheetAfterImport: PlayMode?
+    public var importerPresented: Bool = false
+
+    public var modImportError: String?
+    public var discImportError: String?
 
     /// Deterministic summary string used by simulator UI tests (mirrors nxnative-avp VisionShellUITests).
     public var guestStateSummary: String {
@@ -278,6 +291,77 @@ public final class PlayerModel {
 
     public func closeSheet() {
         mode = .play
+    }
+
+    /// Called by the + button in the mods sheet: close the sheet, then import.
+    public func requestModImport() {
+        sheetAfterImport = .mods
+        pendingImport = .mod
+        modImportError = nil
+        mode = .play
+    }
+
+    /// Called by the import button in the disc setup sheet: close the sheet, then import.
+    public func requestDiscImport() {
+        sheetAfterImport = .discSetup
+        pendingImport = .disc
+        discImportError = nil
+        mode = .play
+    }
+
+    /// Called from the sheet's onDismiss, i.e. after the sheet is fully gone.
+    public func sheetDidDismiss() {
+        if pendingImport != nil {
+            importerPresented = true
+        }
+    }
+
+    /// Routes the Play-window importer result to the mod or disc import that asked for it.
+    public func finishImport(_ result: Result<URL, Error>) {
+        // sheetAfterImport records which sheet asked, and survives the importer closing.
+        if sheetAfterImport == .discSetup || pendingImport == .disc {
+            finishDiscImport(result)
+        } else {
+            finishModImport(result)
+        }
+    }
+
+    public func finishModImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            do {
+                _ = try importMod(from: url)
+                modImportError = nil
+            } catch {
+                modImportError = error.localizedDescription
+            }
+        case .failure(let error):
+            modImportError = error.localizedDescription
+        }
+    }
+
+    public func finishDiscImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            do {
+                _ = try importDisc(from: url)
+                discImportError = nil
+            } catch {
+                discImportError = error.localizedDescription
+            }
+        case .failure(let error):
+            discImportError = error.localizedDescription
+        }
+    }
+
+    /// Called when the importer's presentation ends (picked or cancelled): reopen the sheet.
+    public func importerDidDismiss() {
+        guard pendingImport != nil || sheetAfterImport != nil else { return }
+        pendingImport = nil
+        if let back = sheetAfterImport {
+            sheetAfterImport = nil
+            mode = back
+        }
     }
 
     public func setModEnabled(id: String, enabled: Bool) {

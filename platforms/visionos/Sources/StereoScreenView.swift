@@ -150,6 +150,10 @@ private final class DusklightStereoScreenEntity {
     private var lastHeight: Float = 0
     private var lastCurve: Float = -1
 
+    /// The FPS badge is refreshed about once a second, not on every frame.
+    private var lastFpsPublish: CFTimeInterval = 0
+    private var lastPublishedFps: Int = -1
+
     /// How far the flat picture stands in front of the window glass, in metres.
     static let glassLift: Float = 0.001
 
@@ -192,7 +196,15 @@ private final class DusklightStereoScreenEntity {
         guard let guest else { return }
         guest.renderFrame()
         if let model {
-            model.fps = guest.currentFps
+            let now = CACurrentMediaTime()
+            if now - lastFpsPublish >= 1.0 {
+                lastFpsPublish = now
+                let fps = guest.currentFps
+                if Int(fps) != lastPublishedFps {
+                    lastPublishedFps = Int(fps)
+                    model.fps = fps
+                }
+            }
         }
         guard materialInstalled,
               let leftLowLevel,

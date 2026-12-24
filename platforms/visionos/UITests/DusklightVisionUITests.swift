@@ -66,4 +66,147 @@ final class DusklightVisionUITests: XCTestCase {
         discDone.tap()
         XCTAssertTrue(discDone.waitForNonExistence(timeout: 10))
     }
+
+
+    // MARK: - Sheet dismissal coverage
+
+    /// Taps a sidebar button. The real sidebar ornament sits outside the XCUI hit-test
+    /// area in the simulator, so this uses the in-window copy that calls the same model actions.
+    private func openFromSidebarOrInWindow(_ name: String) {
+        let button = app.buttons["inwindow." + name]
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "button \(name)")
+        button.tap()
+    }
+
+    private func assertGone(_ element: XCUIElement, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForNonExistence(timeout: 10), message, file: file, line: line)
+    }
+
+    /// Opens Mods from the sidebar (or the in-window copy), closes it with Done, repeatedly.
+    func testModsSheetOpensFromSidebarAndDismissesRepeatedly() {
+        XCTAssertTrue(app.buttons["inwindow.mode.mods"].waitForExistence(timeout: 15))
+        for i in 1...5 {
+            openFromSidebarOrInWindow("mode.mods")
+            let done = app.buttons["mods.done"]
+            XCTAssertTrue(done.waitForExistence(timeout: 10), "mods sheet opens, round \(i)")
+            done.tap()
+            assertGone(done, "mods sheet closes, round \(i)")
+        }
+    }
+
+    /// Settings -> Mods & Textures switches content inside the one sheet; Done then closes it.
+    func testSettingsToModsSwitchAndDismiss() {
+        XCTAssertTrue(app.buttons["inwindow.mode.settings"].waitForExistence(timeout: 15))
+        for i in 1...3 {
+            openFromSidebarOrInWindow("mode.settings")
+            let settingsDone = app.buttons["settings.done"]
+            XCTAssertTrue(settingsDone.waitForExistence(timeout: 10), "settings opens, round \(i)")
+            // The row may be exposed as a cell rather than a button, and may sit below the fold.
+            let modsRow = app.descendants(matching: .any).matching(identifier: "settings.mods").firstMatch
+            var scrolls = 0
+            while !modsRow.exists && scrolls < 4 {
+                let lists = app.collectionViews
+                if lists.count > 0 {
+                    lists.element(boundBy: lists.count - 1).swipeUp()
+                }
+                scrolls += 1
+                _ = modsRow.waitForExistence(timeout: 2)
+            }
+            if !modsRow.waitForExistence(timeout: 5) {
+                let tree = XCTAttachment(string: app.debugDescription)
+                tree.name = "settings hierarchy round \(i)"
+                tree.lifetime = .keepAlways
+                add(tree)
+            }
+            XCTAssertTrue(modsRow.waitForExistence(timeout: 5), "settings.mods row")
+            modsRow.tap()
+            let modsDone = app.buttons["mods.done"]
+            XCTAssertTrue(modsDone.waitForExistence(timeout: 10), "mods replaces settings, round \(i)")
+            XCTAssertFalse(settingsDone.exists, "settings content gone, round \(i)")
+            modsDone.tap()
+            assertGone(modsDone, "mods closes after switch, round \(i)")
+            XCTAssertFalse(settingsDone.exists, "settings does not come back, round \(i)")
+        }
+    }
+
+    /// The + button closes the mods sheet and opens the file importer from the Play window.
+    /// Cancelling the importer brings the mods sheet back, and Done then closes it.
+    func testModImportPlusOpensImporterAndCancelReturnsToMods() {
+        XCTAssertTrue(app.buttons["inwindow.mode.mods"].waitForExistence(timeout: 15))
+        for i in 1...3 {
+            openFromSidebarOrInWindow("mode.mods")
+            let done = app.buttons["mods.done"]
+            XCTAssertTrue(done.waitForExistence(timeout: 10), "mods opens, round \(i)")
+            app.buttons["mods.import"].tap()
+            let cancel = app.buttons["Cancel"]
+            XCTAssertTrue(cancel.waitForExistence(timeout: 15), "importer opens, round \(i)")
+            XCTAssertFalse(done.exists, "mods sheet closed while importer is up, round \(i)")
+            cancel.tap()
+            XCTAssertTrue(done.waitForExistence(timeout: 15), "mods sheet returns after cancel, round \(i)")
+            done.tap()
+            assertGone(done, "mods closes after importer, round \(i)")
+        }
+    }
+
+    /// Same flow for the disc importer inside the disc setup sheet.
+    func testDiscImportOpensImporterAndCancelReturnsToDiscSetup() {
+        let importDiscBtn = app.buttons["canvas.importDisc"]
+        XCTAssertTrue(importDiscBtn.waitForExistence(timeout: 15))
+        importDiscBtn.tap()
+        let done = app.buttons["disc.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        app.buttons["disc.import"].tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15), "disc importer opens")
+        cancel.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 15), "disc setup returns after cancel")
+        done.tap()
+        assertGone(done, "disc setup closes")
+    }
+
+    /// Native engine path: launches without -UITesting, so the real Dusklight engine runs,
+    /// and shows the in-window test controls with -UITestControls.
+    func testNativeEngineModsSheetsAndImporterDismissal() {
+        app.terminate()
+        app.launchArguments = ["-UITestControls"]
+        app.launch()
+        XCTAssertTrue(app.buttons["inwindow.mode.mods"].waitForExistence(timeout: 30))
+        // Give the engine time to start rendering, so the FPS path is live.
+        sleep(5)
+        for i in 1...3 {
+            openFromSidebarOrInWindow("mode.mods")
+            let done = app.buttons["mods.done"]
+            XCTAssertTrue(done.waitForExistence(timeout: 10), "native: mods opens, round \(i)")
+            if i == 2 {
+                app.buttons["mods.import"].tap()
+                let cancel = app.buttons["Cancel"]
+                XCTAssertTrue(cancel.waitForExistence(timeout: 15), "native: importer opens")
+                cancel.tap()
+                XCTAssertTrue(done.waitForExistence(timeout: 15), "native: mods returns after cancel")
+            }
+            done.tap()
+            assertGone(done, "native: mods closes, round \(i)")
+        }
+
+        openFromSidebarOrInWindow("mode.settings")
+        let settingsDone = app.buttons["settings.done"]
+        XCTAssertTrue(settingsDone.waitForExistence(timeout: 10), "native: settings opens")
+        let modsRow = app.descendants(matching: .any).matching(identifier: "settings.mods").firstMatch
+        var scrolls = 0
+        while !modsRow.exists && scrolls < 4 {
+            let lists = app.collectionViews
+            if lists.count > 0 {
+                lists.element(boundBy: lists.count - 1).swipeUp()
+            }
+            scrolls += 1
+            _ = modsRow.waitForExistence(timeout: 2)
+        }
+        XCTAssertTrue(modsRow.waitForExistence(timeout: 5), "native: settings.mods row")
+        modsRow.tap()
+        let modsDone = app.buttons["mods.done"]
+        XCTAssertTrue(modsDone.waitForExistence(timeout: 10), "native: mods replaces settings")
+        modsDone.tap()
+        assertGone(modsDone, "native: mods closes after switch")
+        XCTAssertFalse(settingsDone.exists, "native: settings does not come back")
+    }
 }
