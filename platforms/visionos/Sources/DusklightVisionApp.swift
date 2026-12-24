@@ -6,7 +6,27 @@ struct DusklightVisionApp: App {
     @State private var model: PlayerModel = {
         let isUITesting = ProcessInfo.processInfo.arguments.contains("-UITesting")
         let guest: DusklightEngineGuest = isUITesting ? MockDusklightGuest() : NativeDusklightGuest()
-        return PlayerModel(guest: guest)
+        let m = PlayerModel(guest: guest)
+        if !isUITesting, let native = guest as? NativeDusklightGuest {
+            let args = ProcessInfo.processInfo.arguments
+            if let modeIdx = args.firstIndex(of: "--render-mode"), modeIdx + 1 < args.count {
+                switch args[modeIdx + 1].lowercased() {
+                case "2d": m.renderMode = .window2D
+                case "stereo", "3d": m.renderMode = .stereoWindow
+                case "portal": m.renderMode = .immersivePortal
+                default: break
+                }
+            }
+            var discPath: String? = ProcessInfo.processInfo.environment["DUSKLIGHT_DISC_PATH"]
+            if let dvdIdx = args.firstIndex(of: "--dvd"), dvdIdx + 1 < args.count {
+                discPath = args[dvdIdx + 1]
+            }
+            if let discPath, !discPath.isEmpty, FileManager.default.fileExists(atPath: discPath) {
+                let url = URL(fileURLWithPath: discPath)
+                _ = try? m.importDisc(from: url)
+            }
+        }
+        return m
     }()
 
     var body: some Scene {
@@ -81,6 +101,15 @@ struct PlayWindow: View {
             DiscSetupView(model: model)
         }
         .preferredSurroundingsEffect(model.dimming.effect)
+        .task {
+            guard !isUITesting else { return }
+            if model.renderMode == .immersivePortal && !immersiveOpen {
+                let result = await openImmersiveSpace(id: SceneID.portal)
+                if case .opened = result {
+                    immersiveOpen = true
+                }
+            }
+        }
         .onChange(of: model.renderMode) { _, newMode in
             guard !isUITesting else { return }
             Task {

@@ -2,6 +2,29 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <IOSurface/IOSurfaceRef.h>
+#import <CoreVideo/CoreVideo.h>
+#include <pthread.h>
+
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+extern "C" {
+typedef void (*AuroraVisionFrameCallback)(int eye, uint64_t frameIndex, void* userData);
+void aurora_vision_configure_offscreen(void* leftIOSurface, void* rightIOSurface, uint32_t width, uint32_t height,
+                                       AuroraVisionFrameCallback onFrameReady, void* userData);
+void aurora_vision_set_active_eye(int eye);
+void aurora_vision_set_paused(bool paused);
+
+void dusk_vision_stereo_set_mode(int32_t mode);
+int32_t dusk_vision_stereo_get_mode(void);
+void dusk_vision_stereo_set_depth(float depth);
+void dusk_vision_stereo_set_flat_hud(int32_t flatHud);
+void dusk_vision_stereo_set_portal_eye(int32_t eye, const float* view3x4, const float* proj4x4);
+void dusk_vision_stereo_clear_portal_eyes(void);
+
+int dusklight_vision_run(const char* isoPath, const char* userDir);
+void dusklight_vision_request_stop(void);
+}
+#endif
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <simd/simd.h>
@@ -100,6 +123,35 @@ vertex HudOut dusk_hud_vs(const device HudVertex* verts [[buffer(0)]],
 
 fragment float4 dusk_hud_fs(HudOut in [[stage_in]]) {
     return in.color;
+}
+
+struct BlitOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex BlitOut dusk_aurora_blit_vs(uint vid [[vertex_id]]) {
+    constexpr float2 pos[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0),
+    };
+    constexpr float2 uv[3] = {
+        float2(0.0, 1.0),
+        float2(2.0, 1.0),
+        float2(0.0, -1.0),
+    };
+    BlitOut out;
+    out.position = float4(pos[vid], 0.0, 1.0);
+    out.uv = uv[vid];
+    return out;
+}
+
+fragment float4 dusk_aurora_blit_fs(BlitOut in [[stage_in]],
+                                    texture2d<float> srcTex [[texture(0)]]) {
+    constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    float4 c = srcTex.sample(s, in.uv);
+    return float4(c.rgb, 1.0);
 }
 )";
 
@@ -292,6 +344,14 @@ struct DuskVisionBridge {
 
     id<MTLTexture> eyeColor[2] = {nil, nil};
     id<MTLTexture> eyeDepth[2] = {nil, nil};
+    id<MTLRenderPipelineState> auroraBlitPipeline = nil;
+    IOSurfaceRef auroraSurface[2] = {nullptr, nullptr};
+    id<MTLTexture> auroraEyeTex[2] = {nil, nil};
+    std::atomic<bool> nativeEngineStarted{false};
+    std::atomic<uint64_t> nativeFrameCount{0};
+    std::atomic<uint64_t> nativeEyeFrameCount[2] = {{0}, {0}};
+    pthread_t nativeThread{};
+    bool hasNativeThread = false;
 
     uint32_t width = 1280;
     uint32_t height = 720;
@@ -404,10 +464,47 @@ struct DuskVisionBridge {
         depthDesc.usage = MTLTextureUsageRenderTarget;
         depthDesc.storageMode = MTLStorageModePrivate;
 
+        MTLRenderPipelineDescriptor* bpd = [[MTLRenderPipelineDescriptor alloc] init];
+        bpd.vertexFunction = [lib newFunctionWithName:@"dusk_aurora_blit_vs"];
+        bpd.fragmentFunction = [lib newFunctionWithName:@"dusk_aurora_blit_fs"];
+        bpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+        auroraBlitPipeline = [device newRenderPipelineStateWithDescriptor:bpd error:&err];
+        if (!auroraBlitPipeline) {
+            NSLog(@"[DusklightVisionBridge] Aurora blit PSO error: %@", err);
+            return false;
+        }
+
+        const size_t bpr = ((size_t)width * 4 + 63) & ~((size_t)63);
+        MTLTextureDescriptor* auroraDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                              width:width
+                                                                                             height:height
+                                                                                          mipmapped:NO];
+        auroraDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        auroraDesc.storageMode = MTLStorageModeShared;
+
         for (int i = 0; i < 2; ++i) {
             eyeColor[i] = [device newTextureWithDescriptor:colorDesc];
             eyeDepth[i] = [device newTextureWithDescriptor:depthDesc];
             if (!eyeColor[i] || !eyeDepth[i]) return false;
+
+            NSDictionary* surfProps = @{
+                (id)kIOSurfaceWidth: @(width),
+                (id)kIOSurfaceHeight: @(height),
+                (id)kIOSurfaceBytesPerElement: @(4),
+                (id)kIOSurfaceBytesPerRow: @(bpr),
+                (id)kIOSurfaceAllocSize: @(bpr * height),
+                (id)kIOSurfacePixelFormat: @(kCVPixelFormatType_32BGRA),
+            };
+            auroraSurface[i] = IOSurfaceCreate((__bridge CFDictionaryRef)surfProps);
+            if (!auroraSurface[i]) {
+                NSLog(@"[DusklightVisionBridge] Failed to create IOSurface %d", i);
+                return false;
+            }
+            auroraEyeTex[i] = [device newTextureWithDescriptor:auroraDesc iosurface:auroraSurface[i] plane:0];
+            if (!auroraEyeTex[i]) {
+                NSLog(@"[DusklightVisionBridge] Failed to create IOSurface MTLTexture %d", i);
+                return false;
+            }
         }
         return true;
     }
@@ -460,6 +557,34 @@ struct DuskVisionBridge {
 
         [enc endEncoding];
     }
+
+    void blitAuroraToEye(id<MTLCommandBuffer> cmdBuf, int srcEye, int dstEye) {
+        if (!auroraBlitPipeline || !auroraEyeTex[srcEye] || !eyeColor[dstEye]) return;
+        MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+        rpd.colorAttachments[0].texture = eyeColor[dstEye];
+        rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> enc = [cmdBuf renderCommandEncoderWithDescriptor:rpd];
+        if (!enc) return;
+        [enc setRenderPipelineState:auroraBlitPipeline];
+        [enc setFragmentTexture:auroraEyeTex[srcEye] atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+    }
+
+    ~DuskVisionBridge() {
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+        if (nativeEngineStarted.load(std::memory_order_acquire)) {
+            dusklight_vision_request_stop();
+        }
+#endif
+        for (int i = 0; i < 2; ++i) {
+            if (auroraSurface[i]) {
+                CFRelease(auroraSurface[i]);
+                auroraSurface[i] = nullptr;
+            }
+        }
+    }
 };
 
 extern "C" {
@@ -489,6 +614,9 @@ void dusk_vision_bridge_destroy(DuskVisionBridgeRef bridge) {
 void dusk_vision_bridge_set_render_mode(DuskVisionBridgeRef bridge, int32_t mode) {
     if (!bridge) return;
     bridge->renderMode.store(mode, std::memory_order_release);
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    dusk_vision_stereo_set_mode(mode);
+#endif
 }
 
 int32_t dusk_vision_bridge_get_render_mode(DuskVisionBridgeRef bridge) {
@@ -497,29 +625,111 @@ int32_t dusk_vision_bridge_get_render_mode(DuskVisionBridgeRef bridge) {
 
 void dusk_vision_bridge_set_stereo_params(DuskVisionBridgeRef bridge, float stereoDepth, bool flatHud) {
     if (!bridge) return;
-    bridge->stereoDepth.store(std::clamp(stereoDepth, 0.0f, 1.0f), std::memory_order_release);
+    float clamped = std::clamp(stereoDepth, 0.0f, 1.0f);
+    bridge->stereoDepth.store(clamped, std::memory_order_release);
     bridge->flatHud.store(flatHud, std::memory_order_release);
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    dusk_vision_stereo_set_depth(clamped);
+    dusk_vision_stereo_set_flat_hud(flatHud ? 1 : 0);
+#endif
 }
 
 void dusk_vision_bridge_set_paused(DuskVisionBridgeRef bridge, bool paused) {
     if (!bridge) return;
     bridge->paused.store(paused, std::memory_order_release);
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    aurora_vision_set_paused(paused);
+#endif
 }
 
 bool dusk_vision_bridge_is_paused(DuskVisionBridgeRef bridge) {
     return bridge ? bridge->paused.load(std::memory_order_acquire) : false;
 }
 
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+struct NativeThreadLaunchArgs {
+    DuskVisionBridge* bridge;
+    std::string isoPath;
+    std::string userDir;
+};
+
+static void onAuroraVisionFrameReady(int eye, uint64_t frameIndex, void* userData) {
+    auto* bridge = static_cast<DuskVisionBridge*>(userData);
+    if (!bridge) return;
+    const int idx = (eye == 1) ? 1 : 0;
+    bridge->nativeEyeFrameCount[idx].fetch_add(1, std::memory_order_release);
+    bridge->nativeFrameCount.store(frameIndex, std::memory_order_release);
+}
+
+static void* duskNativeEngineThreadMain(void* arg) {
+    std::unique_ptr<NativeThreadLaunchArgs> args(static_cast<NativeThreadLaunchArgs*>(arg));
+    @autoreleasepool {
+        NSLog(@"[DusklightVisionBridge] Starting native Twilight Princess engine with disc: %s", args->isoPath.c_str());
+        int rc = dusklight_vision_run(args->isoPath.c_str(), args->userDir.c_str());
+        NSLog(@"[DusklightVisionBridge] Native Twilight Princess engine exited with code %d", rc);
+    }
+    return nullptr;
+}
+#endif
+
 void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path) {
     if (!bridge) return;
-    std::scoped_lock lock(bridge->mutex);
-    bridge->discPath = (path != nullptr) ? std::string(path) : std::string();
+    std::string discStr = (path != nullptr) ? std::string(path) : std::string();
+    {
+        std::scoped_lock lock(bridge->mutex);
+        bridge->discPath = discStr;
+    }
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    if (!discStr.empty() && !bridge->nativeEngineStarted.load(std::memory_order_acquire)) {
+        NSString* nsPath = [NSString stringWithUTF8String:discStr.c_str()];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:nsPath]) {
+            bool expected = false;
+            if (bridge->nativeEngineStarted.compare_exchange_strong(expected, true)) {
+                aurora_vision_configure_offscreen(
+                    bridge->auroraSurface[0],
+                    bridge->auroraSurface[1],
+                    bridge->width,
+                    bridge->height,
+                    &onAuroraVisionFrameReady,
+                    bridge
+                );
+                dusk_vision_stereo_set_mode(bridge->renderMode.load(std::memory_order_acquire));
+                dusk_vision_stereo_set_depth(bridge->stereoDepth.load(std::memory_order_acquire));
+                dusk_vision_stereo_set_flat_hud(bridge->flatHud.load(std::memory_order_acquire) ? 1 : 0);
+
+                NSArray<NSURL*>* urls = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask];
+                std::string userDir = urls.firstObject ? std::string(urls.firstObject.path.UTF8String) : std::string();
+
+                auto* launchArgs = new NativeThreadLaunchArgs{bridge, discStr, userDir};
+                pthread_attr_t attr;
+                pthread_attr_init(&attr);
+                pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
+                pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+                if (pthread_create(&bridge->nativeThread, &attr, &duskNativeEngineThreadMain, launchArgs) == 0) {
+                    bridge->hasNativeThread = true;
+                } else {
+                    delete launchArgs;
+                    bridge->nativeEngineStarted.store(false, std::memory_order_release);
+                }
+                pthread_attr_destroy(&attr);
+            }
+        }
+    }
+#endif
 }
 
 bool dusk_vision_bridge_has_disc(DuskVisionBridgeRef bridge) {
     if (!bridge) return false;
     std::scoped_lock lock(bridge->mutex);
     return !bridge->discPath.empty();
+}
+
+bool dusk_vision_bridge_is_native_game_running(DuskVisionBridgeRef bridge) {
+    return bridge ? bridge->nativeEngineStarted.load(std::memory_order_acquire) : false;
+}
+
+uint64_t dusk_vision_bridge_get_native_frame_count(DuskVisionBridgeRef bridge) {
+    return bridge ? bridge->nativeFrameCount.load(std::memory_order_acquire) : 0;
 }
 
 void dusk_vision_bridge_set_portal_eye_matrices(
@@ -533,6 +743,22 @@ void dusk_vision_bridge_set_portal_eye_matrices(
     std::memcpy(&bridge->portalView[eye], viewColMajor16, sizeof(simd_float4x4));
     std::memcpy(&bridge->portalProj[eye], projColMajor16, sizeof(simd_float4x4));
     bridge->hasPortalMatrix[eye] = true;
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    // Convert column-major 4x4 view & proj into GameCube row-major 3x4 view & 4x4 proj
+    float viewRow3x4[12];
+    float projRow4x4[16];
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            viewRow3x4[r * 4 + c] = viewColMajor16[c * 4 + r];
+        }
+    }
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            projRow4x4[r * 4 + c] = projColMajor16[c * 4 + r];
+        }
+    }
+    dusk_vision_stereo_set_portal_eye(eye, viewRow3x4, projRow4x4);
+#endif
 }
 
 void dusk_vision_bridge_clear_portal_eye_matrices(DuskVisionBridgeRef bridge) {
@@ -540,6 +766,9 @@ void dusk_vision_bridge_clear_portal_eye_matrices(DuskVisionBridgeRef bridge) {
     std::scoped_lock lock(bridge->mutex);
     bridge->hasPortalMatrix[0] = false;
     bridge->hasPortalMatrix[1] = false;
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    dusk_vision_stereo_clear_portal_eyes();
+#endif
 }
 
 bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeconds) {
@@ -560,6 +789,29 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
         if (!cmdBuf) return false;
 
         const int32_t mode = bridge->renderMode.load(std::memory_order_acquire);
+        if (bridge->nativeEngineStarted.load(std::memory_order_acquire) &&
+            bridge->nativeFrameCount.load(std::memory_order_acquire) > 0) {
+            bridge->blitAuroraToEye(cmdBuf, 0, 0);
+            const bool stereoHasRight = (mode != DUSK_VISION_MODE_2D) &&
+                                        (bridge->nativeEyeFrameCount[1].load(std::memory_order_acquire) > 0);
+            bridge->blitAuroraToEye(cmdBuf, stereoHasRight ? 1 : 0, 1);
+            [cmdBuf commit];
+            [cmdBuf waitUntilCompleted];
+            uint64_t fidx = bridge->frameIndex.fetch_add(1, std::memory_order_release) + 1;
+            if (stereoHasRight && (fidx == 360 || fidx == 750 || fidx == 1100)) {
+                float l1 = dusk_vision_bridge_compare_eyes_l1(bridge);
+                NSLog(@"[DusklightVisionBridge] Live Twilight Princess stereo proof frame=%llu L1=%.6f leftFrames=%llu rightFrames=%llu",
+                      (unsigned long long)fidx, l1,
+                      (unsigned long long)bridge->nativeEyeFrameCount[0].load(),
+                      (unsigned long long)bridge->nativeEyeFrameCount[1].load());
+                const char* dumpPath = getenv("DUSKLIGHT_DUMP_STEREO_PNG");
+                if (dumpPath && dumpPath[0] != '\0') {
+                    bool saved = dusk_vision_bridge_save_screenshot(bridge, dumpPath, true);
+                    NSLog(@"[DusklightVisionBridge] Saved live stereo SBS PNG to %s (ok=%d)", dumpPath, saved ? 1 : 0);
+                }
+            }
+            return true;
+        }
         const float aspect = (float)bridge->width / (float)bridge->height;
         const float fovY = 52.0f * (float)M_PI / 180.0f;
         const float nearZ = 0.1f;

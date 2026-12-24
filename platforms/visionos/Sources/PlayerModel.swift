@@ -333,6 +333,7 @@ public final class PlayerModel {
             path: url
         )
         discInfo = info
+        (guest as? NativeDusklightGuest)?.setDiscPath(url)
         statusToast = "Disc ready: \(info.fileName)"
         return info
     }

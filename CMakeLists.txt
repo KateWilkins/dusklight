@@ -396,7 +396,7 @@ if (CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED OR CMAKE_LINK_GROUP_USING_RESCAN
     set(JSYSTEM_LINK_LIBRARIES "$<LINK_GROUP:RESCAN,${JSYSTEM_LIBRARIES}>")
 endif ()
 
-set(_dusklight_all_files src/dusk/main.cpp ${GAME_BASE_FILES} ${GAME_DEBUG_FILES})
+set(_dusklight_all_files ${GAME_BASE_FILES} ${GAME_DEBUG_FILES})
 set(DUSK_INTERNAL_FILES ${_dusklight_all_files})
 list(FILTER DUSK_INTERNAL_FILES INCLUDE REGEX "^src/dusk/")
 set(GAME_FILES ${_dusklight_all_files})
@@ -412,9 +412,17 @@ target_link_libraries(dusk_internal PRIVATE aurora::main ${GAME_LIBS} ${JSYSTEM_
 target_precompile_headers(dusk_internal PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/include/dusk_pch.hpp>")
 
 if(ANDROID)
-    add_library(dusklight SHARED ${GAME_FILES} ${miniz_SOURCE_DIR}/miniz.c)
+    add_library(dusklight SHARED src/dusk/main.cpp ${GAME_FILES} ${miniz_SOURCE_DIR}/miniz.c)
+elseif(VISIONOS)
+    add_library(dusklight_vision_lib STATIC ${GAME_FILES} ${miniz_SOURCE_DIR}/miniz.c $<TARGET_OBJECTS:dusk_internal>)
+    target_compile_definitions(dusklight_vision_lib PRIVATE ${GAME_COMPILE_DEFS})
+    target_include_directories(dusklight_vision_lib PRIVATE ${miniz_SOURCE_DIR})
+    target_link_libraries(dusklight_vision_lib PUBLIC aurora::main ${GAME_LIBS} ${JSYSTEM_LINK_LIBRARIES})
+    target_precompile_headers(dusklight_vision_lib PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/include/dusk_pch.hpp>")
+    add_executable(dusklight src/dusk/main.cpp)
+    target_link_libraries(dusklight PRIVATE dusklight_vision_lib)
 else ()
-    add_executable(dusklight ${GAME_FILES} ${miniz_SOURCE_DIR}/miniz.c)
+    add_executable(dusklight src/dusk/main.cpp ${GAME_FILES} ${miniz_SOURCE_DIR}/miniz.c)
 endif ()
 borealis_configure_android_application(dusklight)
 

@@ -28,6 +28,8 @@ bool dusk_vision_bridge_is_paused(DuskVisionBridgeRef bridge);
 
 void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path);
 bool dusk_vision_bridge_has_disc(DuskVisionBridgeRef bridge);
+bool dusk_vision_bridge_is_native_game_running(DuskVisionBridgeRef bridge);
+uint64_t dusk_vision_bridge_get_native_frame_count(DuskVisionBridgeRef bridge);
 
 // Supply column-major 4x4 view and projection matrices for eye (0 = left, 1 = right) in Portal mode.
 void dusk_vision_bridge_set_portal_eye_matrices(

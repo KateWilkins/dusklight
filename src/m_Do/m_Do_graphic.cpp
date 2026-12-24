@@ -2246,17 +2246,16 @@ int mDoGph_Painter() {
 #if TARGET_PC
             Mtx visionSavedViewMtx;
             Mtx44 visionSavedProjMtx;
-            cMtx_copy(camera_p->view.viewMtx, visionSavedViewMtx);
-            std::memcpy(visionSavedProjMtx, camera_p->view.projMtx, sizeof(Mtx44));
-            const int visionEyeCount = dusk::vision::eye_count();
-            for (int visionEye = 0; visionEye < visionEyeCount; ++visionEye) {
-                if (visionEyeCount > 1) {
-                    const auto eyeMats = dusk::vision::compute_eye_matrices(
-                        visionEye, visionSavedViewMtx, visionSavedProjMtx);
-                    std::memcpy(camera_p->view.viewMtx, eyeMats.viewMtx, sizeof(Mtx));
-                    std::memcpy(camera_p->view.projMtx, eyeMats.projMtx, sizeof(Mtx44));
-                    dusk::vision::begin_eye_pass(visionEye);
-                }
+            const bool visionStereoActive = dusk::vision::is_stereo_active();
+            const int visionEye = dusk::vision::current_eye();
+            if (visionStereoActive) {
+                cMtx_copy(camera_p->view.viewMtx, visionSavedViewMtx);
+                std::memcpy(visionSavedProjMtx, camera_p->view.projMtx, sizeof(Mtx44));
+                const auto eyeMats = dusk::vision::compute_eye_matrices(
+                    visionEye, visionSavedViewMtx, visionSavedProjMtx);
+                std::memcpy(camera_p->view.viewMtx, eyeMats.viewMtx, sizeof(Mtx));
+                std::memcpy(camera_p->view.projMtx, eyeMats.projMtx, sizeof(Mtx44));
+            }
 #endif
 
             #if DEBUG
@@ -2697,7 +2696,13 @@ int mDoGph_Painter() {
                 if (strcmp(dComIfGp_getStartStageName(), "F_SP127") != 0 &&
                     (mDoGph_gInf_c::isFade() & 0x80) == 0)
                 {
+                    #if TARGET_PC
+                    if (!visionStereoActive || visionEye == 0) {
+                        mDoGph_gInf_c::calcFade();
+                    }
+#else
                     mDoGph_gInf_c::calcFade();
+#endif
                 }
 
                 #if DEBUG
@@ -2706,11 +2711,9 @@ int mDoGph_Painter() {
                 #endif
             }
 #if TARGET_PC
-                if (visionEyeCount > 1) {
-                    dusk::vision::end_eye_pass(visionEye);
-                    cMtx_copy(visionSavedViewMtx, camera_p->view.viewMtx);
-                    std::memcpy(camera_p->view.projMtx, visionSavedProjMtx, sizeof(Mtx44));
-                }
+            if (visionStereoActive) {
+                cMtx_copy(visionSavedViewMtx, camera_p->view.viewMtx);
+                std::memcpy(camera_p->view.projMtx, visionSavedProjMtx, sizeof(Mtx44));
             }
 #endif
         }

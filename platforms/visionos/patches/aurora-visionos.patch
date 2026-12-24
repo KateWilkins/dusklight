@@ -1,3 +1,89 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 56c7aae..0eb210d 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -143,6 +143,12 @@ AuroraBackend aurora_get_backend();
+ const AuroraBackend* aurora_get_available_backends(size_t* count);
+ float aurora_get_timescale();
+ 
++typedef void (*AuroraVisionFrameCallback)(int eye, uint64_t frameIndex, void* userData);
++void aurora_vision_configure_offscreen(void* leftIOSurface, void* rightIOSurface, uint32_t width, uint32_t height,
++                                       AuroraVisionFrameCallback onFrameReady, void* userData);
++void aurora_vision_set_active_eye(int eye);
++void aurora_vision_set_paused(bool paused);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 9430842..345027d 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -244,7 +244,7 @@ bool begin_frame() noexcept {
+     if (window::is_paused()) {
+       return false;
+     }
+-    if (!g_surface) {
++    if (!window::is_vision_offscreen() && !g_surface) {
+       webgpu::refresh_surface(true);
+       if (!g_surface) {
+         return false;
+@@ -291,7 +291,15 @@ void end_frame() noexcept {
+     wgpu::Texture currentTexture;
+     wgpu::TextureView currentView;
+     auto surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::Error;
+-    {
++    const bool visionOffscreen = window::is_vision_offscreen();
++    const int visionEye = window::vision_active_eye();
++    bool visionAccessActive = false;
++    if (visionOffscreen) {
++      visionAccessActive = webgpu::begin_vision_eye_access(visionEye, currentTexture, currentView);
++      if (visionAccessActive) {
++        surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal;
++      }
++    } else {
+       window::SurfaceLock surfaceLock;
+       if (window::is_presentable() && g_surface) {
+         ZoneScopedN("Acquire texture");
+@@ -374,7 +382,16 @@ void end_frame() noexcept {
+       g_queue.Submit(1, &buffer);
+     }
+     webgpu::gpu_prof::after_submit();
+-    if (canPresent && g_surface) {
++    if (visionOffscreen && visionAccessActive) {
++      webgpu::end_vision_eye_access(visionEye);
++      gfx::after_present();
++      static std::atomic<uint64_t> s_visionFrameCounter{0};
++      const uint64_t fidx = s_visionFrameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
++      const auto& cfg = window::vision_offscreen_config();
++      if (cfg.onFrameReady) {
++        cfg.onFrameReady(visionEye, fidx, cfg.userData);
++      }
++    } else if (canPresent && g_surface) {
+       ZoneScopedN("Present");
+       wgpu::ConvertibleStatus status = wgpu::Status::Error;
+       {
+@@ -476,3 +493,20 @@ void aurora_set_resampler(AuroraSampler sampler) {
+ }
+ void aurora_set_timescale(float scale) { aurora::time::set_scale(scale); }
+ float aurora_get_timescale() { return aurora::time::scale(); }
++
++void aurora_vision_configure_offscreen(void* leftIOSurface, void* rightIOSurface, uint32_t width, uint32_t height,
++                                       AuroraVisionFrameCallback onFrameReady, void* userData) {
++  aurora::window::VisionOffscreenConfig cfg{};
++  cfg.enabled = (leftIOSurface != nullptr && width > 0 && height > 0);
++  cfg.leftIOSurface = leftIOSurface;
++  cfg.rightIOSurface = rightIOSurface;
++  cfg.width = width;
++  cfg.height = height;
++  cfg.onFrameReady = onFrameReady;
++  cfg.userData = userData;
++  aurora::window::configure_vision_offscreen(cfg);
++}
++
++void aurora_vision_set_active_eye(int eye) { aurora::window::set_vision_active_eye(eye); }
++
++void aurora_vision_set_paused(bool paused) { aurora::window::set_vision_paused(paused); }
 diff --git a/lib/device.cpp b/lib/device.cpp
 index b1a0d8b..1f1c4cc 100644
 --- a/lib/device.cpp
@@ -11,3 +97,439 @@ index b1a0d8b..1f1c4cc 100644
  bool rumble_available() noexcept { return false; }
  
  void rumble(const uint16_t lowFreq, const uint16_t highFreq, const uint16_t durationMs) noexcept {
+diff --git a/lib/imgui.cpp b/lib/imgui.cpp
+index 07a0ec1..96d9dc4 100644
+--- a/lib/imgui.cpp
++++ b/lib/imgui.cpp
+@@ -93,7 +93,9 @@ void create_context() noexcept {
+ void initialize() noexcept {
+   ZoneScoped;
+   SDL_Renderer* renderer = window::get_sdl_renderer();
+-  ImGui_ImplSDL3_InitForSDLRenderer(window::get_sdl_window(), renderer);
++  if (!window::is_vision_offscreen()) {
++    ImGui_ImplSDL3_InitForSDLRenderer(window::get_sdl_window(), renderer);
++  }
+   g_useSdlRenderer = renderer != nullptr;
+   if (g_useSdlRenderer) {
+     ImGui_ImplSDLRenderer3_Init(renderer);
+@@ -112,7 +114,9 @@ void shutdown() noexcept {
+   } else {
+     ImGui_ImplWGPU_Shutdown();
+   }
+-  ImGui_ImplSDL3_Shutdown();
++  if (!window::is_vision_offscreen()) {
++    ImGui_ImplSDL3_Shutdown();
++  }
+   ImGui::DestroyContext();
+   for (const auto& texture : g_sdlTextures) {
+     SDL_DestroyTexture(texture);
+@@ -122,6 +126,7 @@ void shutdown() noexcept {
+ }
+ 
+ void process_event(const SDL_Event& event) noexcept {
++  if (window::is_vision_offscreen()) return;
+   auto renderEvent = event;
+   if (g_useSdlRenderer) {
+     if (SDL_Renderer* renderer = window::get_sdl_renderer()) {
+@@ -195,7 +200,14 @@ void new_frame(const AuroraWindowSize& size) noexcept {
+     }
+     ImGui_ImplWGPU_NewFrame();
+   }
+-  ImGui_ImplSDL3_NewFrame();
++  if (window::is_vision_offscreen()) {
++    ImGuiIO& io = ImGui::GetIO();
++    io.DisplaySize = ImVec2(static_cast<float>(size.width), static_cast<float>(size.height));
++    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
++    io.DeltaTime = 1.0f / 60.0f;
++  } else {
++    ImGui_ImplSDL3_NewFrame();
++  }
+ 
+   ImGuiIO& io = ImGui::GetIO();
+   io.DisplayFramebufferScale = framebufferScale;
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index b3ae6cd..b01d012 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -43,6 +43,9 @@ static Module Log("aurora::gpu");
+ wgpu::Device g_device;
+ wgpu::Queue g_queue;
+ wgpu::Surface g_surface;
++static std::array<wgpu::SharedTextureMemory, 2> g_visionEyeMemory{};
++static std::array<wgpu::Texture, 2> g_visionEyeTexture{};
++static std::array<wgpu::TextureView, 2> g_visionEyeView{};
+ wgpu::BackendType g_backendType;
+ GraphicsConfig g_graphicsConfig;
+ TextureWithSampler g_frameBuffer;
+@@ -811,7 +814,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+   g_dawnInstance->EnableBackendValidation(backend != WGPUBackendType::D3D12);
+ #endif
+ 
+-  if (!create_surface()) {
++  const bool visionOffscreen = window::is_vision_offscreen();
++  if (!visionOffscreen && !create_surface()) {
+     return false;
+   }
+   {
+@@ -929,6 +933,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+     g_adapter.GetFeatures(&supportedFeatures);
+     for (size_t i = 0; i < supportedFeatures.featureCount; ++i) {
+       const auto feature = supportedFeatures.features[i];
++      if (visionOffscreen && (feature == wgpu::FeatureName::SharedTextureMemoryIOSurface || feature == wgpu::FeatureName::SharedFenceMTLSharedEvent)) {
++        requiredFeatures.push_back(feature);
++        continue;
++      }
+       if (feature == wgpu::FeatureName::CoreFeaturesAndLimits || feature == wgpu::FeatureName::TextureCompressionBC ||
+           feature == wgpu::FeatureName::TextureCompressionASTC ||
+           feature == wgpu::FeatureName::TextureComponentSwizzle || feature == wgpu::FeatureName::DualSourceBlending) {
+@@ -1046,22 +1054,61 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+   }
+   g_queue = g_device.GetQueue();
+ 
+-  const wgpu::Status status = g_surface.GetCapabilities(g_adapter, &g_surfaceCapabilities);
+-  if (status != wgpu::Status::Success) {
+-    Log.error("Failed to get surface capabilities: {}", magic_enum::enum_name(status));
+-    return false;
+-  }
+-  if (g_surfaceCapabilities.formatCount == 0) {
+-    Log.error("Surface has no formats");
+-    return false;
+-  }
+-  if (g_surfaceCapabilities.presentModeCount == 0) {
+-    Log.error("Surface has no present modes");
+-    return false;
+-  }
+-  auto surfaceFormat = best_surface_format();
++  wgpu::TextureFormat surfaceFormat = wgpu::TextureFormat::BGRA8Unorm;
++  wgpu::PresentMode presentMode = wgpu::PresentMode::Fifo;
+   g_vsyncEnabled.store(g_config.vsync, std::memory_order_release);
+-  auto presentMode = select_present_mode(g_surfaceCapabilities);
++  if (!visionOffscreen) {
++    const wgpu::Status status = g_surface.GetCapabilities(g_adapter, &g_surfaceCapabilities);
++    if (status != wgpu::Status::Success) {
++      Log.error("Failed to get surface capabilities: {}", magic_enum::enum_name(status));
++      return false;
++    }
++    if (g_surfaceCapabilities.formatCount == 0) {
++      Log.error("Surface has no formats");
++      return false;
++    }
++    if (g_surfaceCapabilities.presentModeCount == 0) {
++      Log.error("Surface has no present modes");
++      return false;
++    }
++    surfaceFormat = best_surface_format();
++    presentMode = select_present_mode(g_surfaceCapabilities);
++  } else {
++    const auto& cfg = window::vision_offscreen_config();
++    void* surfaces[2] = {cfg.leftIOSurface, cfg.rightIOSurface ? cfg.rightIOSurface : cfg.leftIOSurface};
++    for (int eye = 0; eye < 2; ++eye) {
++      if (surfaces[eye] == nullptr) {
++        Log.error("VisionOS offscreen IOSurface {} is null", eye);
++        return false;
++      }
++      wgpu::SharedTextureMemoryIOSurfaceDescriptor ioDesc{};
++      ioDesc.ioSurface = surfaces[eye];
++      ioDesc.allowStorageBinding = false;
++      wgpu::SharedTextureMemoryDescriptor memDesc{};
++      memDesc.nextInChain = &ioDesc;
++      memDesc.label = (eye == 0) ? "VisionOS Left Eye IOSurface" : "VisionOS Right Eye IOSurface";
++      g_visionEyeMemory[eye] = g_device.ImportSharedTextureMemory(&memDesc);
++      if (!g_visionEyeMemory[eye]) {
++        Log.error("Failed to import VisionOS IOSurface {} into Dawn", eye);
++        return false;
++      }
++      wgpu::TextureDescriptor texDesc{};
++      texDesc.label = (eye == 0) ? "VisionOS Left Eye Texture" : "VisionOS Right Eye Texture";
++      texDesc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
++      texDesc.dimension = wgpu::TextureDimension::e2D;
++      texDesc.size = {cfg.width, cfg.height, 1};
++      texDesc.format = wgpu::TextureFormat::BGRA8Unorm;
++      texDesc.mipLevelCount = 1;
++      texDesc.sampleCount = 1;
++      g_visionEyeTexture[eye] = g_visionEyeMemory[eye].CreateTexture(&texDesc);
++      if (!g_visionEyeTexture[eye]) {
++        Log.error("Failed to create VisionOS shared texture for eye {}", eye);
++        return false;
++      }
++      g_visionEyeView[eye] = g_visionEyeTexture[eye].CreateView();
++    }
++    Log.info("VisionOS offscreen IOSurface targets initialized ({}x{}, BGRA8Unorm)", cfg.width, cfg.height);
++  }
+   Log.info("Using surface format {}, present mode {}", magic_enum::enum_name(surfaceFormat),
+            magic_enum::enum_name(presentMode));
+   const auto size = window::get_window_size();
+@@ -1104,6 +1151,11 @@ void shutdown() {
+   g_normalBuffer = {};
+   g_graphicsConfig.normalBuffer = false;
+   g_queue = {};
++  for (int eye = 0; eye < 2; ++eye) {
++    g_visionEyeView[eye] = {};
++    g_visionEyeTexture[eye] = {};
++    g_visionEyeMemory[eye] = {};
++  }
+   g_surface = {};
+   g_device = {};
+   g_adapter = {};
+@@ -1121,7 +1173,8 @@ void release_surface() noexcept {
+ 
+ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight,
+                                       bool force) {
+-  if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
++  const bool visionOffscreen = window::is_vision_offscreen();
++  if ((!visionOffscreen && !g_surface) || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
+     return;
+   }
+   const bool sizeChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
+@@ -1138,7 +1191,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   g_graphicsConfig.surfaceConfiguration.height = nativeHeight;
+   auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
+   surfaceConfiguration.device = g_device;
+-  {
++  if (!visionOffscreen) {
+     window::SurfaceLock surfaceLock;
+     g_surface.Configure(&surfaceConfiguration);
+   }
+@@ -1187,6 +1240,32 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
+   gfx::gpu_synchronize();
+   resize_swapchain_internal(width, height, nativeWidth, nativeHeight, force);
+ }
++bool begin_vision_eye_access(int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView) {
++  const int idx = (eye == 1) ? 1 : 0;
++  if (!g_visionEyeMemory[idx] || !g_visionEyeTexture[idx] || !g_visionEyeView[idx]) {
++    return false;
++  }
++  wgpu::SharedTextureMemoryBeginAccessDescriptor beginDesc{};
++  beginDesc.concurrentRead = false;
++  beginDesc.initialized = false;
++  beginDesc.fenceCount = 0;
++  if (!g_visionEyeMemory[idx].BeginAccess(g_visionEyeTexture[idx], &beginDesc)) {
++    return false;
++  }
++  outTexture = g_visionEyeTexture[idx];
++  outView = g_visionEyeView[idx];
++  return true;
++}
++
++void end_vision_eye_access(int eye) {
++  const int idx = (eye == 1) ? 1 : 0;
++  if (!g_visionEyeMemory[idx] || !g_visionEyeTexture[idx]) {
++    return;
++  }
++  wgpu::SharedTextureMemoryEndAccessState endState{};
++  g_visionEyeMemory[idx].EndAccess(g_visionEyeTexture[idx], &endState);
++}
++
+ } // namespace aurora::webgpu
+ 
+ void aurora_enable_vsync(const bool enabled) {
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index a1ce5c0..ba3f48f 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -83,5 +83,7 @@ size_t load_from_cache(void const* key, size_t keySize, void* value, size_t valu
+ void store_to_cache(void const* key, size_t keySize, void const* value, size_t valueSize, void* userdata);
+ void cache_prune();
+ void cache_shutdown();
++bool begin_vision_eye_access(int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView);
++void end_vision_eye_access(int eye);
+ 
+ } // namespace aurora::webgpu
+diff --git a/lib/window.cpp b/lib/window.cpp
+index 2a4aadf..cd34434 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -1,3 +1,5 @@
++#define SDL_MAIN_HANDLED
++#include <SDL3/SDL_main.h>
+ #include "window.hpp"
+ 
+ #ifdef AURORA_ENABLE_GX
+@@ -49,6 +51,9 @@ AuroraWindowSize g_windowSize;
+ std::vector<AuroraEvent> g_events;
+ std::deque<std::string> g_eventStrings;
+ std::atomic_bool g_backgrounded = false;
++VisionOffscreenConfig g_visionOffscreen{};
++std::atomic<int> g_visionActiveEye{0};
++std::atomic<bool> g_visionPaused{false};
+ #if defined(SDL_PLATFORM_ANDROID)
+ std::atomic_bool g_surfaceReady = false;
+ #else
+@@ -290,6 +295,15 @@ const AuroraEvent* poll_events() {
+   SDL_Event event;
+   // Clear out the previous scroll values to prevent ghost input
+   input::set_mouse_scroll(0, 0);
++  if (g_visionOffscreen.enabled) {
++    while (SDL_PollEvent(&event)) {
++      process_event(event);
++    }
++    g_events.push_back(AuroraEvent{
++        .type = AURORA_NONE,
++    });
++    return g_events.data();
++  }
+   if (is_paused()) {
+     ZoneScopedN("SDL_WaitEvent (paused)");
+     if (SDL_WaitEvent(&event)) {
+@@ -317,6 +331,9 @@ const AuroraEvent* poll_events() {
+ }
+ 
+ bool create_window(AuroraBackend backend) {
++  if (g_visionOffscreen.enabled) {
++    return true;
++  }
+   SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
+ #if TARGET_OS_IOS || TARGET_OS_TV
+   flags |= SDL_WINDOW_FULLSCREEN;
+@@ -409,6 +426,17 @@ bool initialize() {
+   /* We don't want to initialize anything input related here, otherwise the add events will get lost to the void */
+   TRY(SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), "Error setting {}: {}", SDL_HINT_ORIENTATIONS,
+       SDL_GetError());
++  if (g_visionOffscreen.enabled) {
++    SDL_SetMainReady();
++    TRY(SDL_InitSubSystem(SDL_INIT_EVENTS), "Error initializing SDL events: {}", SDL_GetError());
++    g_surfaceReady.store(true, std::memory_order_release);
++    time::internal::set_pause_reason(time::internal::PauseReason::Surface, false);
++    if (g_config.allowJoystickBackgroundEvents) {
++      TRY(SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"), "Error setting {}: {}",
++          SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, SDL_GetError());
++    }
++    return true;
++  }
+   TRY(SDL_InitSubSystem(SDL_INIT_EVENTS | SDL_INIT_VIDEO), "Error initializing SDL: {}", SDL_GetError());
+   time::internal::set_pause_reason(time::internal::PauseReason::Surface,
+                                    !g_surfaceReady.load(std::memory_order_acquire));
+@@ -439,7 +467,9 @@ bool initialize_event_watch() {
+ void shutdown() {
+   SDL_RemoveEventWatch(lifecycle_event_watch, nullptr);
+   destroy_window();
+-  TRY_WARN(SDL_EnableScreenSaver(), "Error enabling screensaver: {}", SDL_GetError());
++  if (!g_visionOffscreen.enabled) {
++    TRY_WARN(SDL_EnableScreenSaver(), "Error enabling screensaver: {}", SDL_GetError());
++  }
+   SDL_Quit();
+ }
+ 
+@@ -448,9 +478,16 @@ AuroraWindowSize get_window_size() {
+   int height = 0;
+   int native_fb_w = 0;
+   int native_fb_h = 0;
+-  AURORA_ASSERT(SDL_GetWindowSize(g_window, &width, &height), "Failed to get window size: {}", SDL_GetError());
+-  AURORA_ASSERT(SDL_GetWindowSizeInPixels(g_window, &native_fb_w, &native_fb_h), "Failed to get window size in pixels: {}",
+-         SDL_GetError());
++  if (g_visionOffscreen.enabled) {
++    width = static_cast<int>(g_visionOffscreen.width);
++    height = static_cast<int>(g_visionOffscreen.height);
++    native_fb_w = width;
++    native_fb_h = height;
++  } else {
++    AURORA_ASSERT(SDL_GetWindowSize(g_window, &width, &height), "Failed to get window size: {}", SDL_GetError());
++    AURORA_ASSERT(SDL_GetWindowSizeInPixels(g_window, &native_fb_w, &native_fb_h), "Failed to get window size in pixels: {}",
++           SDL_GetError());
++  }
+ 
+   int fb_w = native_fb_w;
+   int fb_h = native_fb_h;
+@@ -472,7 +509,7 @@ AuroraWindowSize get_window_size() {
+     }
+   }
+ 
+-  const float scale = SDL_GetWindowDisplayScale(g_window);
++  const float scale = g_visionOffscreen.enabled ? 1.0f : SDL_GetWindowDisplayScale(g_window);
+   return {
+       .width = static_cast<uint32_t>(width),
+       .height = static_cast<uint32_t>(height),
+@@ -489,6 +526,9 @@ SDL_Window* get_sdl_window() { return g_window; }
+ SDL_Renderer* get_sdl_renderer() { return g_renderer; }
+ 
+ bool is_paused() noexcept {
++  if (g_visionOffscreen.enabled) {
++    return g_visionPaused.load(std::memory_order_acquire);
++  }
+   if (!is_presentable()) {
+     return true;
+   }
+@@ -505,6 +545,9 @@ bool is_paused() noexcept {
+ }
+ 
+ bool is_presentable() noexcept {
++  if (g_visionOffscreen.enabled) {
++    return true;
++  }
+   return g_window != nullptr && !g_backgrounded.load(std::memory_order_acquire) &&
+          g_surfaceReady.load(std::memory_order_acquire);
+ }
+@@ -532,25 +575,30 @@ bool push_custom_event(CustomEvent eventType) {
+ }
+ 
+ void set_title(const char* title) {
++  if (g_window == nullptr) return;
+   TRY_WARN(SDL_SetWindowTitle(g_window, title), "Failed to set window title: {}", SDL_GetError());
+ }
+ 
+ void set_fullscreen(bool fullscreen) {
++  if (g_window == nullptr) return;
+   TRY_WARN(SDL_SetWindowFullscreen(g_window, fullscreen), "Failed to set window fullscreen: {}", SDL_GetError());
+ }
+ 
+-bool get_fullscreen() { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0u; }
++bool get_fullscreen() { return g_window != nullptr && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0u; }
+ 
+ void set_window_size(uint32_t width, uint32_t height) {
++  if (g_window == nullptr) return;
+   TRY_WARN(SDL_RestoreWindow(g_window), "Failed to un-maximize window: {}", SDL_GetError());
+   TRY_WARN(SDL_SetWindowSize(g_window, width, height), "Failed to set window size: {}", SDL_GetError());
+ }
+ 
+ void set_window_position(uint32_t x, uint32_t y) {
++  if (g_window == nullptr) return;
+   TRY_WARN(SDL_SetWindowPosition(g_window, x, y), "Failed to set window position: {}", SDL_GetError());
+ }
+ 
+ void center_window() {
++  if (g_window == nullptr) return;
+   TRY_WARN(SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED),
+            "Failed to center window: {}", SDL_GetError());
+ }
+@@ -589,6 +637,16 @@ void set_frame_buffer_aspect_fit(bool fit) {
+ 
+ void set_background_input(bool value) { SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, value ? "1" : "0"); }
+ 
++void configure_vision_offscreen(const VisionOffscreenConfig& config) noexcept {
++  g_visionOffscreen = config;
++}
++const VisionOffscreenConfig& vision_offscreen_config() noexcept { return g_visionOffscreen; }
++bool is_vision_offscreen() noexcept { return g_visionOffscreen.enabled; }
++void set_vision_active_eye(int eye) noexcept {
++  g_visionActiveEye.store(eye == 1 ? 1 : 0, std::memory_order_release);
++}
++int vision_active_eye() noexcept { return g_visionActiveEye.load(std::memory_order_acquire); }
++void set_vision_paused(bool paused) noexcept { g_visionPaused.store(paused, std::memory_order_release); }
+ } // namespace aurora::window
+ 
+ #if defined(SDL_PLATFORM_ANDROID)
+diff --git a/lib/window.hpp b/lib/window.hpp
+index 51257ea..871e8ef 100644
+--- a/lib/window.hpp
++++ b/lib/window.hpp
+@@ -51,4 +51,20 @@ void request_frame_buffer_resize();
+ void set_frame_buffer_scale(float scale);
+ void set_frame_buffer_aspect_fit(bool fit);
+ void set_background_input(bool value);
++
++struct VisionOffscreenConfig {
++  bool enabled = false;
++  void* leftIOSurface = nullptr;
++  void* rightIOSurface = nullptr;
++  uint32_t width = 1280;
++  uint32_t height = 720;
++  AuroraVisionFrameCallback onFrameReady = nullptr;
++  void* userData = nullptr;
++};
++void configure_vision_offscreen(const VisionOffscreenConfig& config) noexcept;
++const VisionOffscreenConfig& vision_offscreen_config() noexcept;
++bool is_vision_offscreen() noexcept;
++void set_vision_active_eye(int eye) noexcept;
++int vision_active_eye() noexcept;
++void set_vision_paused(bool paused) noexcept;
+ }; // namespace aurora::window

@@ -74,6 +74,12 @@
 #include "dusk/ui/touch_controls.hpp"
 #include "dusk/ui/ui.hpp"
 #include "dusk/version.hpp"
+#include "dusk/vision_stereo.hpp"
+#include "f_pc/f_pc_draw.h"
+#include <atomic>
+
+static std::atomic<bool> g_visionEmbeddedMode{false};
+static std::atomic<bool> g_visionStopRequested{false};
 
 #include "d/actor/d_a_movie_player.h"
 
@@ -272,6 +278,12 @@ void main01(void) {
 
         eventsDone:;
 
+        if (g_visionStopRequested.load(std::memory_order_acquire)) {
+            goto exit;
+        }
+        dusk::vision::begin_eye_pass(0);
+        aurora_vision_set_active_eye(0);
+
         if (!aurora_begin_frame()) {
             DuskLog.debug("aurora_begin_frame returned false, skipping draw this frame");
             continue;
@@ -333,6 +345,29 @@ void main01(void) {
         }
 
         aurora_end_frame();
+        dusk::vision::end_eye_pass(0);
+
+        if (dusk::vision::is_stereo_active() && !g_visionStopRequested.load(std::memory_order_acquire)) {
+            dusk::vision::begin_eye_pass(1);
+            aurora_vision_set_active_eye(1);
+            if (aurora_begin_frame()) {
+                if (timing.separatePresentation) {
+                    const float step = timing.interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f;
+                    dusk::interp::begin_presentation(step);
+                    fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
+                    cAPIGph_Painter();
+                    dusk::interp::end_presentation();
+                } else {
+                    fpcDw_Handler((fpcDw_HandlerFuncFunc)fpcM_DrawIterater, (fpcDw_HandlerFunc)fpcM_Draw);
+                    dComIfGp_drawSimpleModel();
+                    cAPIGph_Painter();
+                }
+                aurora_end_frame();
+            }
+            dusk::vision::end_eye_pass(1);
+            dusk::vision::begin_eye_pass(0);
+            aurora_vision_set_active_eye(0);
+        }
 
         FrameMark;
 
@@ -954,7 +989,7 @@ int game_main(int argc, char* argv[]) {
     }
 #endif
 
-    if (!dusk::getSettings().backend.wasPresetChosen) {
+    if (!dusk::getSettings().backend.wasPresetChosen && !g_visionEmbeddedMode.load(std::memory_order_acquire)) {
         dusk::ui::push_document(std::make_unique<dusk::ui::PresetWindow>());
     }
 
@@ -1071,3 +1106,33 @@ JASAudioThread* JASGlobalInstance<JASAudioThread>::sInstance JAS_GLOBAL_INSTANCE
 template<>
 JASDefaultBankTable* JASGlobalInstance<JASDefaultBankTable>::sInstance JAS_GLOBAL_INSTANCE_INIT;
 #endif // __MWERKS__
+
+
+extern "C" {
+int dusklight_vision_run(const char* isoPath, const char* userDir) {
+    g_visionEmbeddedMode.store(true, std::memory_order_release);
+    g_visionStopRequested.store(false, std::memory_order_release);
+
+    std::vector<std::string> args;
+    args.emplace_back("DusklightVision");
+    if (isoPath != nullptr && isoPath[0] != '\0') {
+        args.emplace_back("--dvd");
+        args.emplace_back(isoPath);
+    }
+    if (userDir != nullptr && userDir[0] != '\0') {
+        args.emplace_back("--user-dir");
+        args.emplace_back(userDir);
+    }
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& a : args) {
+        argv.push_back(a.data());
+    }
+    argv.push_back(nullptr);
+    return game_main(static_cast<int>(args.size()), argv.data());
+}
+
+void dusklight_vision_request_stop(void) {
+    g_visionStopRequested.store(true, std::memory_order_release);
+}
+}
