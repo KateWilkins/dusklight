@@ -1,0 +1,562 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		024436CDF1F4FF4E73FD1C29 /* StereoScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */; };
+		0BA6E6B513FE31CDB36D1F03 /* PortalProjectionMathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 291164CCE524CDDDFF9A7F2A /* PortalProjectionMathTests.swift */; };
+		1DDCE07635D7F661BFDB9D21 /* DusklightVisionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EADED93EDCFE94A4E176CC9A /* DusklightVisionUITests.swift */; };
+		2958924990CB9E7F7D06BBB5 /* PortalImmersiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */; };
+		2A90F61F88286AE4BDCB76E2 /* DusklightVisionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE64C8ED7EADC9463EA212A5 /* DusklightVisionApp.swift */; };
+		4719655890E2F4AB5EB1B5E3 /* NativeBridgeStereoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */; };
+		60937B7F4E21618D1E744C6C /* NativeDusklightGuest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39FEE8F757AD826586D4DF69 /* NativeDusklightGuest.swift */; };
+		7F17381D63D7A8A8AF24F475 /* CurvedScreenGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = D58F23903EEE80B390E9E195 /* CurvedScreenGeometry.swift */; };
+		8F4A7DC124DFDED7B05CE5B3 /* CurvedScreenGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12BD961567F24289A793FC01 /* CurvedScreenGeometryTests.swift */; };
+		8FB7F12DAB3DB56AA145330F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B7E7C5475B69ADD4D1B5910 /* SettingsView.swift */; };
+		9004F9060BBF79E41E849B32 /* PortalProjectionMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E205B1EECEABAA581F868C /* PortalProjectionMath.swift */; };
+		C85671345AA111C20E8F5D40 /* ModeOrnament.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1480397BB86479B92B9A8B8F /* ModeOrnament.swift */; };
+		CC2B6178398C68E65B4AAECF /* DusklightVisionBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 8D318E5C53699F2162B9B44D /* DusklightVisionBridge.mm */; };
+		DBC5686D4029F034EBD25DB0 /* DiscSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223828FCCAA6F4C01319A20F /* DiscSetupView.swift */; };
+		DEA8CE418B2345412A3067DC /* PlayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A502B1E1344094F762C1BD2F /* PlayerModel.swift */; };
+		EBCDE875A708B039FAE665E7 /* PlayerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C23F2482BAAF96C4370DB25 /* PlayerModelTests.swift */; };
+		EF2AA5E5C8D6EDC3B1E847E2 /* ModsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E8921AC4F95F66F86DA9A1 /* ModsView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		3DB9684EE5FA454955E65B76 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9B15A5529A3E797235A864F0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D77E0AC1D88096D5A4CCCB8E;
+			remoteInfo = DusklightVision;
+		};
+		F5652F0B4A540A56C35AA619 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9B15A5529A3E797235A864F0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D77E0AC1D88096D5A4CCCB8E;
+			remoteInfo = DusklightVision;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0C23F2482BAAF96C4370DB25 /* PlayerModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerModelTests.swift; sourceTree = "<group>"; };
+		12BD961567F24289A793FC01 /* CurvedScreenGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurvedScreenGeometryTests.swift; sourceTree = "<group>"; };
+		1480397BB86479B92B9A8B8F /* ModeOrnament.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeOrnament.swift; sourceTree = "<group>"; };
+		223828FCCAA6F4C01319A20F /* DiscSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscSetupView.swift; sourceTree = "<group>"; };
+		291164CCE524CDDDFF9A7F2A /* PortalProjectionMathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortalProjectionMathTests.swift; sourceTree = "<group>"; };
+		38E205B1EECEABAA581F868C /* PortalProjectionMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortalProjectionMath.swift; sourceTree = "<group>"; };
+		39FEE8F757AD826586D4DF69 /* NativeDusklightGuest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDusklightGuest.swift; sourceTree = "<group>"; };
+		3B7E7C5475B69ADD4D1B5910 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoScreenView.swift; sourceTree = "<group>"; };
+		64E8921AC4F95F66F86DA9A1 /* ModsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModsView.swift; sourceTree = "<group>"; };
+		6ABEF182CA7CD62EFB8FD467 /* DusklightVisionUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DusklightVisionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		79552AC5665565B6D68FEE50 /* DusklightVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DusklightVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8D318E5C53699F2162B9B44D /* DusklightVisionBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = DusklightVisionBridge.mm; sourceTree = "<group>"; };
+		A502B1E1344094F762C1BD2F /* PlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerModel.swift; sourceTree = "<group>"; };
+		A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortalImmersiveView.swift; sourceTree = "<group>"; };
+		CE64C8ED7EADC9463EA212A5 /* DusklightVisionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DusklightVisionApp.swift; sourceTree = "<group>"; };
+		D58F23903EEE80B390E9E195 /* CurvedScreenGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurvedScreenGeometry.swift; sourceTree = "<group>"; };
+		DDC1A08EE4B4ECB36063F8E1 /* DusklightVisionBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DusklightVisionBridge.h; sourceTree = "<group>"; };
+		EADED93EDCFE94A4E176CC9A /* DusklightVisionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DusklightVisionUITests.swift; sourceTree = "<group>"; };
+		F38584C4FC84CD6A2DEAB21A /* DusklightVisionTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DusklightVisionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridgeStereoTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		41CA315C02CC21B7CA67A4E3 /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				DDC1A08EE4B4ECB36063F8E1 /* DusklightVisionBridge.h */,
+				8D318E5C53699F2162B9B44D /* DusklightVisionBridge.mm */,
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+		83E1B78C6666D182A01D38DB = {
+			isa = PBXGroup;
+			children = (
+				41CA315C02CC21B7CA67A4E3 /* Bridge */,
+				B2D8BE0AC75293975FA08FD5 /* Sources */,
+				FB493AA1637CABD7E70FD7B5 /* Tests */,
+				DB9A5474F30129BCE2B31BF5 /* UITests */,
+				E6355FAFE5D1AABCEEBE9A02 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B2D8BE0AC75293975FA08FD5 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				D58F23903EEE80B390E9E195 /* CurvedScreenGeometry.swift */,
+				223828FCCAA6F4C01319A20F /* DiscSetupView.swift */,
+				CE64C8ED7EADC9463EA212A5 /* DusklightVisionApp.swift */,
+				1480397BB86479B92B9A8B8F /* ModeOrnament.swift */,
+				64E8921AC4F95F66F86DA9A1 /* ModsView.swift */,
+				39FEE8F757AD826586D4DF69 /* NativeDusklightGuest.swift */,
+				A502B1E1344094F762C1BD2F /* PlayerModel.swift */,
+				A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */,
+				38E205B1EECEABAA581F868C /* PortalProjectionMath.swift */,
+				3B7E7C5475B69ADD4D1B5910 /* SettingsView.swift */,
+				4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		DB9A5474F30129BCE2B31BF5 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				EADED93EDCFE94A4E176CC9A /* DusklightVisionUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		E6355FAFE5D1AABCEEBE9A02 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				79552AC5665565B6D68FEE50 /* DusklightVision.app */,
+				F38584C4FC84CD6A2DEAB21A /* DusklightVisionTests.xctest */,
+				6ABEF182CA7CD62EFB8FD467 /* DusklightVisionUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FB493AA1637CABD7E70FD7B5 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				12BD961567F24289A793FC01 /* CurvedScreenGeometryTests.swift */,
+				F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */,
+				0C23F2482BAAF96C4370DB25 /* PlayerModelTests.swift */,
+				291164CCE524CDDDFF9A7F2A /* PortalProjectionMathTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		091A05680C76A030B5178162 /* DusklightVisionTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A6E7FE5D15C6F0C34D0FBC22 /* Build configuration list for PBXNativeTarget "DusklightVisionTests" */;
+			buildPhases = (
+				8719DCF737260AB62D5839F2 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4E60D9E8D77C03BC351E83D0 /* PBXTargetDependency */,
+			);
+			name = DusklightVisionTests;
+			packageProductDependencies = (
+			);
+			productName = DusklightVisionTests;
+			productReference = F38584C4FC84CD6A2DEAB21A /* DusklightVisionTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		2E8C91C148692EBC40010EDC /* DusklightVisionUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C3C947B4FD2F5AF84FBD6E4B /* Build configuration list for PBXNativeTarget "DusklightVisionUITests" */;
+			buildPhases = (
+				C9BC5CA9E8B214EEC6F2A07B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				885E5201ADB3120260B2C708 /* PBXTargetDependency */,
+			);
+			name = DusklightVisionUITests;
+			packageProductDependencies = (
+			);
+			productName = DusklightVisionUITests;
+			productReference = 6ABEF182CA7CD62EFB8FD467 /* DusklightVisionUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D77E0AC1D88096D5A4CCCB8E /* DusklightVision */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9DD972420B228EF5EA023C00 /* Build configuration list for PBXNativeTarget "DusklightVision" */;
+			buildPhases = (
+				FD655D5096EC4831C0A790A6 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DusklightVision;
+			packageProductDependencies = (
+			);
+			productName = DusklightVision;
+			productReference = 79552AC5665565B6D68FEE50 /* DusklightVision.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9B15A5529A3E797235A864F0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					091A05680C76A030B5178162 = {
+						ProvisioningStyle = Automatic;
+					};
+					2E8C91C148692EBC40010EDC = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = D77E0AC1D88096D5A4CCCB8E;
+					};
+					D77E0AC1D88096D5A4CCCB8E = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 392ED64ADB99CD319167ACA5 /* Build configuration list for PBXProject "DusklightVision" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 83E1B78C6666D182A01D38DB;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E6355FAFE5D1AABCEEBE9A02 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D77E0AC1D88096D5A4CCCB8E /* DusklightVision */,
+				091A05680C76A030B5178162 /* DusklightVisionTests */,
+				2E8C91C148692EBC40010EDC /* DusklightVisionUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		8719DCF737260AB62D5839F2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8F4A7DC124DFDED7B05CE5B3 /* CurvedScreenGeometryTests.swift in Sources */,
+				4719655890E2F4AB5EB1B5E3 /* NativeBridgeStereoTests.swift in Sources */,
+				EBCDE875A708B039FAE665E7 /* PlayerModelTests.swift in Sources */,
+				0BA6E6B513FE31CDB36D1F03 /* PortalProjectionMathTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C9BC5CA9E8B214EEC6F2A07B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1DDCE07635D7F661BFDB9D21 /* DusklightVisionUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FD655D5096EC4831C0A790A6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7F17381D63D7A8A8AF24F475 /* CurvedScreenGeometry.swift in Sources */,
+				DBC5686D4029F034EBD25DB0 /* DiscSetupView.swift in Sources */,
+				2A90F61F88286AE4BDCB76E2 /* DusklightVisionApp.swift in Sources */,
+				CC2B6178398C68E65B4AAECF /* DusklightVisionBridge.mm in Sources */,
+				C85671345AA111C20E8F5D40 /* ModeOrnament.swift in Sources */,
+				EF2AA5E5C8D6EDC3B1E847E2 /* ModsView.swift in Sources */,
+				60937B7F4E21618D1E744C6C /* NativeDusklightGuest.swift in Sources */,
+				DEA8CE418B2345412A3067DC /* PlayerModel.swift in Sources */,
+				2958924990CB9E7F7D06BBB5 /* PortalImmersiveView.swift in Sources */,
+				9004F9060BBF79E41E849B32 /* PortalProjectionMath.swift in Sources */,
+				8FB7F12DAB3DB56AA145330F /* SettingsView.swift in Sources */,
+				024436CDF1F4FF4E73FD1C29 /* StereoScreenView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4E60D9E8D77C03BC351E83D0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D77E0AC1D88096D5A4CCCB8E /* DusklightVision */;
+			targetProxy = F5652F0B4A540A56C35AA619 /* PBXContainerItemProxy */;
+		};
+		885E5201ADB3120260B2C708 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D77E0AC1D88096D5A4CCCB8E /* DusklightVision */;
+			targetProxy = 3DB9684EE5FA454955E65B76 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1F81AAC77507BB182894DC84 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = xros;
+				SUPPORTED_PLATFORMS = "xros xrsimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = 7;
+				XROS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		31891B0A9E0DAE56A4E72C07 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Config/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision;
+				PRODUCT_NAME = DusklightVision;
+				SDKROOT = xros;
+				SWIFT_OBJC_BRIDGING_HEADER = Bridge/DusklightVisionBridge.h;
+				TARGETED_DEVICE_FAMILY = 7;
+			};
+			name = Release;
+		};
+		44D8DA8C4BED10B46421133A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.uitests;
+				SDKROOT = xros;
+				TARGETED_DEVICE_FAMILY = 7;
+				TEST_TARGET_NAME = DusklightVision;
+			};
+			name = Debug;
+		};
+		556DFA9CB506E398D6CB83B4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.tests;
+				SDKROOT = xros;
+				TARGETED_DEVICE_FAMILY = 7;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DusklightVision.app/DusklightVision";
+			};
+			name = Debug;
+		};
+		94D7C86A44CF13787C4C59B1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.tests;
+				SDKROOT = xros;
+				TARGETED_DEVICE_FAMILY = 7;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DusklightVision.app/DusklightVision";
+			};
+			name = Release;
+		};
+		E45BBE95CA6A70D8C8B0BDD9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = xros;
+				SUPPORTED_PLATFORMS = "xros xrsimulator";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = 7;
+				XROS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
+		E4FFD82BA28EF9A678344274 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.uitests;
+				SDKROOT = xros;
+				TARGETED_DEVICE_FAMILY = 7;
+				TEST_TARGET_NAME = DusklightVision;
+			};
+			name = Release;
+		};
+		F6C4A39A4D573C64842D18F5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Config/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision;
+				PRODUCT_NAME = DusklightVision;
+				SDKROOT = xros;
+				SWIFT_OBJC_BRIDGING_HEADER = Bridge/DusklightVisionBridge.h;
+				TARGETED_DEVICE_FAMILY = 7;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		392ED64ADB99CD319167ACA5 /* Build configuration list for PBXProject "DusklightVision" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F81AAC77507BB182894DC84 /* Debug */,
+				E45BBE95CA6A70D8C8B0BDD9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9DD972420B228EF5EA023C00 /* Build configuration list for PBXNativeTarget "DusklightVision" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F6C4A39A4D573C64842D18F5 /* Debug */,
+				31891B0A9E0DAE56A4E72C07 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A6E7FE5D15C6F0C34D0FBC22 /* Build configuration list for PBXNativeTarget "DusklightVisionTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				556DFA9CB506E398D6CB83B4 /* Debug */,
+				94D7C86A44CF13787C4C59B1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C3C947B4FD2F5AF84FBD6E4B /* Build configuration list for PBXNativeTarget "DusklightVisionUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				44D8DA8C4BED10B46421133A /* Debug */,
+				E4FFD82BA28EF9A678344274 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 9B15A5529A3E797235A864F0 /* Project object */;
+}

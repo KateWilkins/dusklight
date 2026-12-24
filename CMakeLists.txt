@@ -5,6 +5,46 @@ if (NOT CMAKE_BUILD_TYPE)
             "Build type options: Debug Release RelWithDebInfo MinSizeRel" FORCE)
 endif ()
 
+
+# Record and apply local visionOS submodule patches. Idempotent.
+function(dusk_apply_submodule_patch submodule patch_file)
+    if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${submodule}/.git")
+        return()
+    endif()
+    find_package(Git QUIET)
+    if (NOT GIT_FOUND)
+        message(WARNING "Git not found; cannot apply ${patch_file}")
+        return()
+    endif()
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} apply --reverse --check "${CMAKE_CURRENT_SOURCE_DIR}/${patch_file}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${submodule}"
+        RESULT_VARIABLE already_applied
+        OUTPUT_QUIET ERROR_QUIET)
+    if (already_applied EQUAL 0)
+        return()
+    endif()
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} apply --check "${CMAKE_CURRENT_SOURCE_DIR}/${patch_file}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${submodule}"
+        RESULT_VARIABLE can_apply
+        OUTPUT_QUIET ERROR_VARIABLE apply_err)
+    if (NOT can_apply EQUAL 0)
+        message(FATAL_ERROR "Cannot apply ${patch_file} to ${submodule}: ${apply_err}")
+    endif()
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} apply "${CMAKE_CURRENT_SOURCE_DIR}/${patch_file}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${submodule}"
+        RESULT_VARIABLE applied
+        ERROR_VARIABLE apply_err)
+    if (NOT applied EQUAL 0)
+        message(FATAL_ERROR "Failed to apply ${patch_file} to ${submodule}: ${apply_err}")
+    endif()
+    message(STATUS "Applied ${patch_file}")
+endfunction()
+dusk_apply_submodule_patch(extern/aurora platforms/visionos/patches/aurora-visionos.patch)
+dusk_apply_submodule_patch(extern/borealis platforms/visionos/patches/borealis-visionos.patch)
+
 include(extern/borealis/cmake/DetectVersion.cmake)
 borealis_detect_version()
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")

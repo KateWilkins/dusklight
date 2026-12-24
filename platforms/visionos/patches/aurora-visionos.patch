@@ -1,0 +1,13 @@
+diff --git a/lib/device.cpp b/lib/device.cpp
+index b1a0d8b..1f1c4cc 100644
+--- a/lib/device.cpp
++++ b/lib/device.cpp
+@@ -198,7 +198,7 @@ void shutdown_rumble() noexcept {
+   }
+ }
+ } // namespace detail
+-#elif !defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_TVOS)
++#elif !defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_TVOS) || defined(SDL_PLATFORM_VISIONOS)
+ bool rumble_available() noexcept { return false; }
+ 
+ void rumble(const uint16_t lowFreq, const uint16_t highFreq, const uint16_t durationMs) noexcept {

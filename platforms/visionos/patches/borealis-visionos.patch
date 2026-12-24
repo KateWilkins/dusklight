@@ -1,0 +1,86 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0d4c296..3b2d9e6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -21,7 +21,7 @@ option(BOREALIS_ENABLE_FILE_SELECT "Build borealis::file_select (requires SDL3)"
+ option(BOREALIS_ENABLE_DISC "Build borealis::disc (requires borealis::io, nod, and xxhash)" ON)
+ option(BOREALIS_ENABLE_SENTRY "Build borealis::sentry with sentry-native/crashpad" OFF)
+ set(_borealis_discord_default ON)
+-if (ANDROID OR IOS OR TVOS OR CMAKE_SYSTEM_NAME MATCHES "^(iOS|tvOS)$")
++if (ANDROID OR IOS OR TVOS OR VISIONOS OR CMAKE_SYSTEM_NAME MATCHES "^(iOS|tvOS|visionOS)$")
+     set(_borealis_discord_default OFF)
+ endif ()
+ option(BOREALIS_ENABLE_DISCORD "Build borealis::discord" ${_borealis_discord_default})
+@@ -258,7 +258,7 @@ if (BOREALIS_ENABLE_IO)
+     add_library(borealis_io STATIC src/io.cpp)
+     add_library(borealis::io ALIAS borealis_io)
+     target_link_libraries(borealis_io PUBLIC borealis_core PRIVATE borealis_sdl_dep)
+-    if (IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    if (IOS OR VISIONOS OR CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS)$")
+         find_library(BOREALIS_FOUNDATION_FRAMEWORK Foundation REQUIRED)
+         target_sources(borealis_io PRIVATE src/io_apple.mm)
+         set_source_files_properties(src/io_apple.mm PROPERTIES COMPILE_FLAGS -fobjc-arc)
+@@ -354,7 +354,7 @@ if (BOREALIS_ENABLE_FILE_SELECT)
+         target_sources(borealis_file_select PRIVATE src/file_select/macos.mm)
+         set_source_files_properties(src/file_select/macos.mm PROPERTIES COMPILE_FLAGS -fobjc-arc)
+         target_link_libraries(borealis_file_select PRIVATE ${BOREALIS_APPKIT_FRAMEWORK})
+-    elseif (IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    elseif (IOS OR VISIONOS OR CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS)$")
+         find_library(BOREALIS_UIKIT_FRAMEWORK UIKit REQUIRED)
+         find_library(BOREALIS_UNIFORM_TYPE_IDENTIFIERS_FRAMEWORK
+                 UniformTypeIdentifiers REQUIRED)
+@@ -372,7 +372,7 @@ endif ()
+ 
+ if (BOREALIS_ENABLE_DISCORD)
+     set(_borealis_json_needed ON)
+-    if (ANDROID OR IOS OR TVOS OR CMAKE_SYSTEM_NAME MATCHES "^(iOS|tvOS)$")
++    if (ANDROID OR IOS OR TVOS OR VISIONOS OR CMAKE_SYSTEM_NAME MATCHES "^(iOS|tvOS|visionOS)$")
+         message(FATAL_ERROR "borealis::discord is not supported on this platform")
+     endif ()
+     find_package(Threads REQUIRED)
+diff --git a/cmake/DetectVersion.cmake b/cmake/DetectVersion.cmake
+index b11d16d..78f2b0d 100644
+--- a/cmake/DetectVersion.cmake
++++ b/cmake/DetectVersion.cmake
+@@ -132,6 +132,8 @@ macro(borealis_detect_platform_name)
+             set(BOREALIS_PLATFORM_NAME ios)
+         elseif (TVOS)
+             set(BOREALIS_PLATFORM_NAME tvos)
++        elseif (VISIONOS)
++            set(BOREALIS_PLATFORM_NAME visionos)
+         else ()
+             set(BOREALIS_PLATFORM_NAME macos)
+         endif ()
+diff --git a/src/file_select/file_select.cpp b/src/file_select/file_select.cpp
+index 227eda7..e30e492 100644
+--- a/src/file_select/file_select.cpp
++++ b/src/file_select/file_select.cpp
+@@ -21,13 +21,13 @@
+ #include <TargetConditionals.h>
+ #endif
+ 
+-#if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_TV && !TARGET_OS_MACCATALYST
++#if defined(__APPLE__) && (TARGET_OS_IOS || TARGET_OS_VISION) && !TARGET_OS_TV && !TARGET_OS_MACCATALYST
+ #define BOREALIS_USE_IOS_FILE_DIALOG 1
+ #else
+ #define BOREALIS_USE_IOS_FILE_DIALOG 0
+ #endif
+ 
+-#if defined(__APPLE__) && !TARGET_OS_IOS && !TARGET_OS_TV && !TARGET_OS_MACCATALYST
++#if defined(__APPLE__) && !TARGET_OS_IOS && !TARGET_OS_VISION && !TARGET_OS_TV && !TARGET_OS_MACCATALYST
+ #define BOREALIS_USE_MACOS_FOLDER_DIALOG 1
+ #else
+ #define BOREALIS_USE_MACOS_FOLDER_DIALOG 0
+diff --git a/src/io.cpp b/src/io.cpp
+index 363423b..1af4b18 100644
+--- a/src/io.cpp
++++ b/src/io.cpp
+@@ -108,7 +108,7 @@ std::string fallback_display_name(std::string_view location) {
+         separator == std::string_view::npos ? location : location.substr(separator + 1)};
+ }
+ 
+-#if !defined(__APPLE__) || !TARGET_OS_IOS || TARGET_OS_TV || TARGET_OS_MACCATALYST
++#if !defined(__APPLE__) || (!TARGET_OS_IOS && !TARGET_OS_VISION) || TARGET_OS_TV || TARGET_OS_MACCATALYST
+ void release_access(void*) noexcept {}
+ #endif
+ 
