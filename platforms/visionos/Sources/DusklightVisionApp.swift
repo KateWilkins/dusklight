@@ -46,7 +46,13 @@ struct DusklightVisionApp: App {
             }
             if let discPath, !discPath.isEmpty, FileManager.default.fileExists(atPath: discPath) {
                 let url = URL(fileURLWithPath: discPath)
-                _ = try? m.importDisc(from: url)
+                if m.cloudSavesEnabled && m.cloudSaveFolderName != nil {
+                    // Defer launching the native engine until PlayWindow's pre-launch cloud sync finishes,
+                    // so a newer cloud save is in place before Dusklight mounts the memory card.
+                    m.deferredLaunchDiscURL = url
+                } else {
+                    _ = try? m.importDisc(from: url)
+                }
             }
         }
         return m
@@ -96,6 +102,7 @@ struct PlayWindow: View {
     @State private var shaper = WindowShaper()
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
+    @Environment(\.scenePhase) private var scenePhase
     /// Which ImmersiveSpace this window currently has open, if any.
     private enum OpenSpace { case none, portal, ipdProbe }
     @State private var openSpace: OpenSpace = .none
@@ -135,7 +142,11 @@ struct PlayWindow: View {
     ]
 
     private var importerTypes: [UTType] {
-        model.pendingImport == .disc ? Self.discImportTypes : Self.modImportTypes
+        switch model.pendingImport {
+        case .disc: return Self.discImportTypes
+        case .cloudFolder: return [.folder]
+        case .mod, .none: return Self.modImportTypes
+        }
     }
 
     var body: some View {
@@ -206,7 +217,29 @@ struct PlayWindow: View {
         }
         .preferredSurroundingsEffect(model.dimming.effect)
         .task {
+            if !isUITesting {
+                await model.performInitialCloudSyncAndLaunchIfNeeded()
+            }
             await syncImmersiveSpaces()
+        }
+        .task {
+            guard !isUITesting else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled else { break }
+                await model.pollCloudSavesIfLocalChanged()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard !isUITesting else { return }
+            switch phase {
+            case .active:
+                model.syncCloudSaves(reason: .foreground)
+            case .background, .inactive:
+                model.syncCloudSaves(reason: .background)
+            @unknown default:
+                break
+            }
         }
         .onChange(of: model.renderMode) { _, _ in
             Task { await syncImmersiveSpaces() }

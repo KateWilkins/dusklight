@@ -321,6 +321,7 @@ public final class PlayerModel {
     public enum ImportRequest: Equatable, Sendable {
         case mod
         case disc
+        case cloudFolder
     }
 
     /// Single source of truth for the one Play-window sheet. Nil means no sheet.
@@ -341,15 +342,78 @@ public final class PlayerModel {
     public var modImportError: String?
     public var discImportError: String?
 
+    // MARK: - Cloud Saves
+    private let cloudSaveStore: CloudSaveBookmarkStore
+    private let cloudSaveCoordinator: CloudSaveCoordinator
+    public var deferredLaunchDiscURL: URL?
+
+    public var cloudSavesEnabled: Bool = false {
+        didSet {
+            guard cloudSavesEnabled != oldValue else { return }
+            cloudSaveStore.isEnabled = cloudSavesEnabled
+            if cloudSavesEnabled {
+                cloudSaveError = nil
+                if cloudSaveStore.hasBookmark {
+                    syncCloudSaves(reason: .enabled)
+                }
+            }
+        }
+    }
+
+    public private(set) var cloudSaveFolderName: String?
+    public private(set) var cloudSaveSyncInProgress: Bool = false
+    public private(set) var cloudSaveLastSyncResult: CloudSaveSyncResult?
+    public private(set) var cloudSaveLastSyncDate: Date?
+    public private(set) var cloudSaveError: String?
+
+    private static let cloudTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
+
+    public var cloudSaveStatusDescription: String {
+        if cloudSaveSyncInProgress {
+            return "Syncing…"
+        }
+        if let err = cloudSaveError, !err.isEmpty {
+            return err
+        }
+        if !cloudSavesEnabled {
+            return "Off"
+        }
+        if cloudSaveFolderName == nil {
+            return "Select a cloud folder"
+        }
+        if let result = cloudSaveLastSyncResult, let date = cloudSaveLastSyncDate {
+            return "\(result.summary) · \(Self.cloudTimeFormatter.string(from: date))"
+        }
+        return "Ready"
+    }
+
     /// Deterministic summary string used by simulator UI tests (mirrors nxnative-avp VisionShellUITests).
     public var guestStateSummary: String {
         let state = userPaused ? "paused" : "running"
         return "\(state) · pauses \(guest.pauseCount) · resumes \(guest.resumeCount) · mode \(renderMode.rawValue)"
     }
 
-    public init(guest: DusklightEngineGuest = MockDusklightGuest(), initialMods: [ModEntry]? = nil) {
+    public init(
+        guest: DusklightEngineGuest = MockDusklightGuest(),
+        initialMods: [ModEntry]? = nil,
+        cloudSaveStore: CloudSaveBookmarkStore = CloudSaveBookmarkStore(),
+        cloudSaveCoordinator: CloudSaveCoordinator? = nil
+    ) {
         self.guest = guest
         self.mods = initialMods ?? Self.defaultSampleMods()
+        self.cloudSaveStore = cloudSaveStore
+        self.cloudSaveCoordinator = cloudSaveCoordinator ?? CloudSaveCoordinator(store: cloudSaveStore)
+        self.cloudSavesEnabled = cloudSaveStore.isEnabled
+        let resolved = cloudSaveStore.resolveFolder()
+        self.cloudSaveFolderName = cloudSaveStore.folderDisplayName
+        if cloudSaveStore.isEnabled, let err = resolved.error {
+            self.cloudSaveError = err
+        }
         self.guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
         self.guest.applyMods(self.mods)
     }
@@ -405,6 +469,14 @@ public final class PlayerModel {
         mode = .play
     }
 
+    /// Called by the Cloud Folder button in Settings: close the sheet, then open the folder picker.
+    public func requestCloudFolderImport() {
+        sheetAfterImport = .settings
+        pendingImport = .cloudFolder
+        cloudSaveError = nil
+        mode = .play
+    }
+
     /// Called from the sheet's onDismiss, i.e. after the sheet is fully gone.
     public func sheetDidDismiss() {
         if pendingImport != nil {
@@ -412,13 +484,95 @@ public final class PlayerModel {
         }
     }
 
-    /// Routes the Play-window importer result to the mod or disc import that asked for it.
+    /// Routes the Play-window importer result to the mod, disc, or cloud folder import that asked for it.
     public func finishImport(_ result: Result<URL, Error>) {
         // sheetAfterImport records which sheet asked, and survives the importer closing.
-        if sheetAfterImport == .discSetup || pendingImport == .disc {
+        if sheetAfterImport == .settings || pendingImport == .cloudFolder {
+            finishCloudFolderImport(result)
+        } else if sheetAfterImport == .discSetup || pendingImport == .disc {
             finishDiscImport(result)
         } else {
             finishModImport(result)
+        }
+    }
+
+    public func finishCloudFolderImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            do {
+                let name = try cloudSaveStore.storeFolder(url)
+                cloudSaveFolderName = name
+                cloudSaveError = nil
+                statusToast = "Cloud folder: \(name)"
+                if cloudSavesEnabled {
+                    syncCloudSaves(reason: .folderSelected)
+                }
+            } catch {
+                cloudSaveError = error.localizedDescription
+            }
+        case .failure(let error):
+            cloudSaveError = error.localizedDescription
+        }
+    }
+
+    public func syncCloudSaves(reason: CloudSaveSyncReason) {
+        Task { @MainActor [weak self] in
+            await self?.syncCloudSavesNow(reason: reason)
+        }
+    }
+
+    @MainActor
+    public func syncCloudSavesNow(reason: CloudSaveSyncReason, downloadTimeout: TimeInterval = 15) async {
+        guard cloudSavesEnabled else {
+            cloudSaveLastSyncResult = CloudSaveSyncResult(enabled: false)
+            return
+        }
+        guard cloudSaveStore.hasBookmark else {
+            cloudSaveError = "Select a cloud folder first."
+            return
+        }
+        guard !cloudSaveSyncInProgress else { return }
+
+        cloudSaveSyncInProgress = true
+        cloudSaveError = nil
+        defer { cloudSaveSyncInProgress = false }
+
+        do {
+            let result = try await cloudSaveCoordinator.syncNow(reason: reason, downloadTimeout: downloadTimeout)
+            cloudSaveLastSyncResult = result
+            cloudSaveLastSyncDate = result.timestamp
+            if result.didTransfer && reason == .manual {
+                statusToast = result.summary
+            }
+        } catch {
+            cloudSaveError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    public func pollCloudSavesIfLocalChanged() async {
+        guard cloudSavesEnabled, cloudSaveStore.hasBookmark, !cloudSaveSyncInProgress else { return }
+        do {
+            if let result = try await cloudSaveCoordinator.syncIfLocalChanged() {
+                cloudSaveLastSyncResult = result
+                cloudSaveLastSyncDate = result.timestamp
+                cloudSaveError = nil
+            }
+        } catch {
+            cloudSaveError = error.localizedDescription
+        }
+    }
+
+    /// Runs a pre-launch cloud save sync so newer cloud saves are in place before Aurora
+    /// mounts the GameCube memory card, then launches any deferred disc.
+    @MainActor
+    public func performInitialCloudSyncAndLaunchIfNeeded() async {
+        if cloudSavesEnabled && cloudSaveStore.hasBookmark {
+            await syncCloudSavesNow(reason: .launch, downloadTimeout: 10)
+        }
+        if let discURL = deferredLaunchDiscURL {
+            deferredLaunchDiscURL = nil
+            _ = try? importDisc(from: discURL)
         }
     }
 
@@ -519,6 +673,9 @@ public final class PlayerModel {
     }
 
     public func quitGame() {
+        if cloudSavesEnabled && cloudSaveStore.hasBookmark {
+            syncCloudSaves(reason: .quit)
+        }
         guest.requestQuit()
         gameRunning = false
         mode = .play

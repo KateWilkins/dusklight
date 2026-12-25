@@ -15,7 +15,9 @@
 		4719655890E2F4AB5EB1B5E3 /* NativeBridgeStereoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */; };
 		5B8CF35E934AB37882302E71 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEBFC967C4D3BE83B9DF005 /* WindowLayout.swift */; };
 		60937B7F4E21618D1E744C6C /* NativeDusklightGuest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39FEE8F757AD826586D4DF69 /* NativeDusklightGuest.swift */; };
+		6710E0DC6B338ECAE2F99E59 /* CloudSaveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9121EEDDC8198B98488B3BBD /* CloudSaveSync.swift */; };
 		70054704CA10FB1612362237 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC18BCAE931939DB15B94821 /* Assets.xcassets */; };
+		7BDC26F7E1F19A3674EF0CDE /* CloudSaveSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94332D7950C883D1B8A93AA0 /* CloudSaveSyncTests.swift */; };
 		7F17381D63D7A8A8AF24F475 /* CurvedScreenGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = D58F23903EEE80B390E9E195 /* CurvedScreenGeometry.swift */; };
 		8F4A7DC124DFDED7B05CE5B3 /* CurvedScreenGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12BD961567F24289A793FC01 /* CurvedScreenGeometryTests.swift */; };
 		8FB7F12DAB3DB56AA145330F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B7E7C5475B69ADD4D1B5910 /* SettingsView.swift */; };
@@ -62,6 +64,8 @@
 		6ABEF182CA7CD62EFB8FD467 /* DusklightVisionUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DusklightVisionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		79552AC5665565B6D68FEE50 /* DusklightVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DusklightVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D318E5C53699F2162B9B44D /* DusklightVisionBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = DusklightVisionBridge.mm; sourceTree = "<group>"; };
+		9121EEDDC8198B98488B3BBD /* CloudSaveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSaveSync.swift; sourceTree = "<group>"; };
+		94332D7950C883D1B8A93AA0 /* CloudSaveSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSaveSyncTests.swift; sourceTree = "<group>"; };
 		A502B1E1344094F762C1BD2F /* PlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerModel.swift; sourceTree = "<group>"; };
 		A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortalImmersiveView.swift; sourceTree = "<group>"; };
 		CC18BCAE931939DB15B94821 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -109,6 +113,7 @@
 		B2D8BE0AC75293975FA08FD5 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				9121EEDDC8198B98488B3BBD /* CloudSaveSync.swift */,
 				D58F23903EEE80B390E9E195 /* CurvedScreenGeometry.swift */,
 				223828FCCAA6F4C01319A20F /* DiscSetupView.swift */,
 				CE64C8ED7EADC9463EA212A5 /* DusklightVisionApp.swift */,
@@ -146,6 +151,7 @@
 		FB493AA1637CABD7E70FD7B5 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				94332D7950C883D1B8A93AA0 /* CloudSaveSyncTests.swift */,
 				12BD961567F24289A793FC01 /* CurvedScreenGeometryTests.swift */,
 				F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */,
 				0C23F2482BAAF96C4370DB25 /* PlayerModelTests.swift */,
@@ -270,6 +276,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7BDC26F7E1F19A3674EF0CDE /* CloudSaveSyncTests.swift in Sources */,
 				8F4A7DC124DFDED7B05CE5B3 /* CurvedScreenGeometryTests.swift in Sources */,
 				4719655890E2F4AB5EB1B5E3 /* NativeBridgeStereoTests.swift in Sources */,
 				EBCDE875A708B039FAE665E7 /* PlayerModelTests.swift in Sources */,
@@ -289,6 +296,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6710E0DC6B338ECAE2F99E59 /* CloudSaveSync.swift in Sources */,
 				7F17381D63D7A8A8AF24F475 /* CurvedScreenGeometry.swift in Sources */,
 				DBC5686D4029F034EBD25DB0 /* DiscSetupView.swift in Sources */,
 				2A90F61F88286AE4BDCB76E2 /* DusklightVisionApp.swift in Sources */,

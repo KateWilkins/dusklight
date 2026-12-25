@@ -158,6 +158,44 @@ struct SettingsView: View {
                     Text("Bends the picture inside the game window, edges toward you.")
                 }
 
+                Section {
+                    Toggle("Enable Cloud Saves", isOn: $model.cloudSavesEnabled)
+                        .accessibilityIdentifier("settings.cloudSaves.enabled")
+
+                    Button {
+                        model.requestCloudFolderImport()
+                    } label: {
+                        LabeledContent("Cloud Folder", value: model.cloudSaveFolderName ?? "Not Selected")
+                    }
+                    .accessibilityIdentifier("settings.cloudSaves.selectFolder")
+
+                    Button {
+                        model.syncCloudSaves(reason: .manual)
+                    } label: {
+                        HStack {
+                            Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if model.cloudSaveSyncInProgress {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(!model.cloudSavesEnabled || model.cloudSaveFolderName == nil || model.cloudSaveSyncInProgress)
+                    .accessibilityIdentifier("settings.cloudSaves.syncNow")
+
+                    LabeledContent("Status") {
+                        Text(model.cloudSaveStatusDescription)
+                            .foregroundStyle(model.cloudSaveError != nil ? .red : .secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .accessibilityIdentifier("settings.cloudSaves.status")
+                } header: {
+                    Text("Cloud Saves")
+                } footer: {
+                    Text("Syncs GameCube memory card saves (.gci and MemoryCard*.raw) with your chosen iCloud Drive folder. Newer saves overwrite older ones automatically; disc images and texture packs are never synced.")
+                }
+
                 Section("Game & Mods") {
                     Toggle("Show Frame Rate", isOn: $model.showFps)
                         .accessibilityIdentifier("settings.showFps")
