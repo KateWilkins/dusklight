@@ -120,6 +120,159 @@ index b1a0d8b..1f1c4cc 100644
  bool rumble_available() noexcept { return false; }
  
  void rumble(const uint16_t lowFreq, const uint16_t highFreq, const uint16_t durationMs) noexcept {
+diff --git a/lib/dolphin/pad/pad.cpp b/lib/dolphin/pad/pad.cpp
+index 4e135d2..132dc39 100644
+--- a/lib/dolphin/pad/pad.cpp
++++ b/lib/dolphin/pad/pad.cpp
+@@ -7,6 +7,7 @@
+ #include <SDL3/SDL_mouse.h>
+ 
+ #include <array>
++#include <atomic>
+ #include <filesystem>
+ #include <limits>
+ #include <ranges>
+@@ -141,11 +142,16 @@ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsNSOGamecube{{
+     {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_BUTTON_RIGHT},
+ }};
+ 
++// Apple's GameController framework reports Switch buttons by their printed letters and
++// SDL's MFi backend converts them to positional buttons, so on a Switch Pro the printed
++// B (bottom) arrives as SOUTH, printed A (right) as EAST, printed Y (left) as WEST and
++// printed X (top) as NORTH. Map by printed letter so the label on the button matches the
++// GameCube button. The visionOS Face Button Layout setting can switch back to positional.
+ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsProCon{{
+-    {SDL_GAMEPAD_BUTTON_SOUTH, PAD_BUTTON_A},
+-    {SDL_GAMEPAD_BUTTON_EAST, PAD_BUTTON_B},
+-    {SDL_GAMEPAD_BUTTON_WEST, PAD_BUTTON_X},
+-    {SDL_GAMEPAD_BUTTON_NORTH, PAD_BUTTON_Y},
++    {SDL_GAMEPAD_BUTTON_SOUTH, PAD_BUTTON_B},
++    {SDL_GAMEPAD_BUTTON_EAST, PAD_BUTTON_A},
++    {SDL_GAMEPAD_BUTTON_WEST, PAD_BUTTON_Y},
++    {SDL_GAMEPAD_BUTTON_NORTH, PAD_BUTTON_X},
+     {SDL_GAMEPAD_BUTTON_START, PAD_BUTTON_START},
+     {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_TRIGGER_Z},
+     {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_L},
+@@ -186,11 +192,12 @@ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsJoyConLeft{{
+     {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_BUTTON_RIGHT},
+ }};
+ 
++// Joy-Con pairs go through the same SDL MFi label swap as the Switch Pro Controller.
+ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsJoyPair{{
+-    {SDL_GAMEPAD_BUTTON_SOUTH, PAD_BUTTON_A},
+-    {SDL_GAMEPAD_BUTTON_EAST, PAD_BUTTON_B},
+-    {SDL_GAMEPAD_BUTTON_WEST, PAD_BUTTON_X},
+-    {SDL_GAMEPAD_BUTTON_NORTH, PAD_BUTTON_Y},
++    {SDL_GAMEPAD_BUTTON_SOUTH, PAD_BUTTON_B},
++    {SDL_GAMEPAD_BUTTON_EAST, PAD_BUTTON_A},
++    {SDL_GAMEPAD_BUTTON_WEST, PAD_BUTTON_Y},
++    {SDL_GAMEPAD_BUTTON_NORTH, PAD_BUTTON_X},
+     {SDL_GAMEPAD_BUTTON_START, PAD_BUTTON_START},
+     {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_TRIGGER_Z},
+     {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_L},
+@@ -472,6 +479,54 @@ void PADClearPort(const u32 port) {
+   SDL_SetGamepadPlayerIndex(ctrl->m_controller, -1);
+ }
+ 
++// Face Button Layout (visionOS Settings -> Face Button Layout).
++// 0 = Automatic (Nintendo controllers by printed letter, everything else positional),
++// 1 = Nintendo Labels (printed letter -> matching GameCube button on Nintendo controllers),
++// 2 = Positional (bottom -> A, right -> B, left -> X, top -> Y on every controller).
++enum : int32_t {
++  kFaceButtonLayoutAutomatic = 0,
++  kFaceButtonLayoutNintendoLabels = 1,
++  kFaceButtonLayoutPositional = 2,
++};
++static std::atomic<int32_t> g_faceButtonLayout{kFaceButtonLayoutAutomatic};
++
++// Controllers whose SDL buttons arrive swapped relative to their printed Nintendo letters
++// (see g_defaultButtonsProCon). Single Joy-Cons are held sideways and the NSO GameCube
++// controller (pid 0x2073) uses GameCube labels, so neither is included.
++static bool PADUsesNintendoLetterLayout(const aurora::input::GameController* controller) {
++  const auto type = SDL_GetGamepadType(controller->m_controller);
++  if (type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO) {
++    return controller->m_pid != 0x2073;
++  }
++  return type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
++}
++
++// Rewrites only the four face-button entries, leaving shoulders, triggers and d-pad alone.
++static void PADApplyFaceButtonLayout(aurora::input::GameController* controller) {
++  if (!PADUsesNintendoLetterLayout(controller)) {
++    return;
++  }
++  const bool positional = g_faceButtonLayout.load(std::memory_order_relaxed) == kFaceButtonLayoutPositional;
++  for (auto& mapping : controller->m_buttonMapping) {
++    switch (mapping.padButton) {
++    case PAD_BUTTON_A:
++      mapping.nativeButton = positional ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
++      break;
++    case PAD_BUTTON_B:
++      mapping.nativeButton = positional ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
++      break;
++    case PAD_BUTTON_X:
++      mapping.nativeButton = positional ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH;
++      break;
++    case PAD_BUTTON_Y:
++      mapping.nativeButton = positional ? SDL_GAMEPAD_BUTTON_NORTH : SDL_GAMEPAD_BUTTON_WEST;
++      break;
++    default:
++      break;
++    }
++  }
++}
++
+ void __PADSetDefaultMapping(aurora::input::GameController* controller) /*  NOLINT(*-reserved-identifier) */
+ {
+   switch (SDL_GetGamepadType(controller->m_controller)) {
+@@ -506,6 +561,9 @@ void __PADSetDefaultMapping(aurora::input::GameController* controller) /*  NOLIN
+   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+     controller->m_buttonMapping = g_defaultButtonsJoyConLeft;
+     break;
++  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
++    controller->m_buttonMapping = g_defaultButtonsJoyPair;
++    break;
+   case SDL_GAMEPAD_TYPE_GAMECUBE:
+     controller->m_buttonMapping = g_defaultButtonsGamecube;
+     break;
+@@ -513,6 +571,7 @@ void __PADSetDefaultMapping(aurora::input::GameController* controller) /*  NOLIN
+     controller->m_buttonMapping = g_defaultButtonsStandard;
+     break;
+   }
++  PADApplyFaceButtonLayout(controller);
+ }
+ 
+ void __PADLoadMapping(aurora::input::GameController* controller) /*  NOLINT(*-reserved-identifier) */ {
+@@ -621,6 +680,7 @@ void __PADLoadMapping(aurora::input::GameController* controller) /*  NOLINT(*-re
+     Log.warn("__PADLoadMapping port={}: corrupt button data in file, resetting buttons to defaults", playerIndex);
+     __PADSetDefaultMapping(controller);
+   }
++  PADApplyFaceButtonLayout(controller);
+ }
+ 
+ static void EnsureMappingLoaded(aurora::input::GameController* controller) {
+@@ -1871,3 +1931,21 @@ PADControllerType PADGetControllerTypeForIndex(const u32 index) {
+   }
+   return static_cast<PADControllerType>(type);
+ }
++
++extern "C" void aurora_vision_set_face_button_layout(int32_t mode) {
++  if (mode < kFaceButtonLayoutAutomatic || mode > kFaceButtonLayoutPositional) {
++    mode = kFaceButtonLayoutAutomatic;
++  }
++  g_faceButtonLayout.store(mode, std::memory_order_relaxed);
++  // Apply live to every connected controller; newly connected ones pick it up in
++  // __PADSetDefaultMapping / __PADLoadMapping.
++  for (auto& controller : aurora::input::g_GameControllers | std::views::values) {
++    if (controller.m_mappingLoaded) {
++      PADApplyFaceButtonLayout(&controller);
++    }
++  }
++}
++
++extern "C" int32_t aurora_vision_get_face_button_layout(void) {
++  return g_faceButtonLayout.load(std::memory_order_relaxed);
++}
 diff --git a/lib/imgui.cpp b/lib/imgui.cpp
 index 07a0ec1..96d9dc4 100644
 --- a/lib/imgui.cpp

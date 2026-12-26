@@ -92,6 +92,10 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         }
     }
 
+    public func applyFaceButtonLayout(_ layout: FaceButtonLayout) {
+        dusk_vision_bridge_set_face_button_layout(Int32(layout.rawValue))
+    }
+
     public func applyMods(_ mods: [ModEntry]) {
         // Persist enabled mod IDs so Dusklight's mod loader / texture_replacements stays in sync.
         let enabledIDs = mods.filter(\.enabled).map(\.id)

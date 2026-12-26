@@ -17,6 +17,7 @@ void aurora_vision_set_slot_surfaces(int slot, void* leftIOSurface, void* rightI
 void aurora_vision_sync_render_worker(void);
 bool aurora_vision_get_completion_fence(void** outSharedEvent, uint64_t* outValue);
 
+void aurora_vision_set_face_button_layout(int32_t mode);
 void dusk_vision_stereo_set_mode(int32_t mode);
 int32_t dusk_vision_stereo_get_mode(void);
 void dusk_vision_stereo_set_depth(float depth);
@@ -1164,6 +1165,14 @@ bool dusk_vision_bridge_save_screenshot(DuskVisionBridgeRef bridge, const char* 
     }
     CGImageRelease(cgImg);
     return ok;
+}
+
+void dusk_vision_bridge_set_face_button_layout(int32_t mode) {
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    aurora_vision_set_face_button_layout(mode);
+#else
+    (void)mode;
+#endif
 }
 
 bool dusk_vision_bridge_ensure_mod_dirs(const char* documentsPath) {

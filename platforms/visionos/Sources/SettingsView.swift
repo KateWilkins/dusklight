@@ -196,6 +196,19 @@ struct SettingsView: View {
                     Text("Syncs GameCube memory card saves (.gci and MemoryCard*.raw) with your chosen iCloud Drive folder. Newer saves overwrite older ones automatically; disc images and texture packs are never synced.")
                 }
 
+                Section {
+                    Picker("Face Button Layout", selection: $model.faceButtonLayout) {
+                        ForEach(FaceButtonLayout.allCases) { layout in
+                            Text(layout.title).tag(layout)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.faceButtonLayout")
+                } header: {
+                    Text("Controller")
+                } footer: {
+                    Text("Automatic uses the printed letters on Nintendo controllers (Switch Pro right button = A, bottom = B) and positions on other controllers. Positional maps the bottom button to A and the right button to B, like an Xbox pad.")
+                }
+
                 Section("Game & Mods") {
                     Toggle("Show Frame Rate", isOn: $model.showFps)
                         .accessibilityIdentifier("settings.showFps")

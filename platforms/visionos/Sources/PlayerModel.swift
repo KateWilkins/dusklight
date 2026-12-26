@@ -126,6 +126,27 @@ public struct ModEntry: Equatable, Identifiable, Sendable {
     }
 }
 
+/// How Switch-style controllers map their face buttons to GameCube A/B/X/Y.
+/// Raw values match aurora_vision_set_face_button_layout(int32_t).
+public enum FaceButtonLayout: Int, CaseIterable, Identifiable, Sendable {
+    /// Nintendo controllers by printed letter, everything else by position.
+    case automatic = 0
+    /// Printed letter maps to the GameCube button with the same letter (Switch Pro: right = A, bottom = B).
+    case nintendoLabels = 1
+    /// Physical position maps to the GameCube button (bottom = A, right = B, left = X, top = Y).
+    case positional = 2
+
+    public var id: Int { rawValue }
+
+    public var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .nintendoLabels: return "Nintendo Labels"
+        case .positional: return "Positional"
+        }
+    }
+}
+
 /// Bridge protocol between the SwiftUI shell and the Dusklight C++ engine.
 /// Unit tests and simulator UI tests inject MockDusklightGuest so no disc image is required.
 public protocol DusklightEngineGuest: AnyObject {
@@ -138,6 +159,7 @@ public protocol DusklightEngineGuest: AnyObject {
     func takeScreenshot(spatial: Bool)
     func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double)
     func applyMods(_ mods: [ModEntry])
+    func applyFaceButtonLayout(_ layout: FaceButtonLayout)
     func requestQuit()
 }
 
@@ -151,6 +173,8 @@ public final class MockDusklightGuest: DusklightEngineGuest {
     public private(set) var lastStereoDepth: Double = 0.525
     public private(set) var lastConvergenceDistance: Double = 360.0
     public private(set) var appliedMods: [ModEntry] = []
+    public private(set) var lastFaceButtonLayout: FaceButtonLayout = .automatic
+    public private(set) var faceButtonLayoutApplyCount = 0
 
     public init() {}
 
@@ -167,6 +191,10 @@ public final class MockDusklightGuest: DusklightEngineGuest {
     }
     public func applyMods(_ mods: [ModEntry]) {
         appliedMods = mods
+    }
+    public func applyFaceButtonLayout(_ layout: FaceButtonLayout) {
+        lastFaceButtonLayout = layout
+        faceButtonLayoutApplyCount += 1
     }
     public func requestQuit() { quitCount += 1 }
 }
@@ -342,6 +370,19 @@ public final class PlayerModel {
     public var modImportError: String?
     public var discImportError: String?
 
+    // MARK: - Face Button Layout
+    public static let faceButtonLayoutDefaultsKey = "dusklight.faceButtonLayout"
+    private let preferences: UserDefaults
+
+    /// Persisted in UserDefaults (default .automatic) and pushed to the engine whenever it changes.
+    public var faceButtonLayout: FaceButtonLayout = .automatic {
+        didSet {
+            guard faceButtonLayout != oldValue else { return }
+            preferences.set(faceButtonLayout.rawValue, forKey: Self.faceButtonLayoutDefaultsKey)
+            guest.applyFaceButtonLayout(faceButtonLayout)
+        }
+    }
+
     // MARK: - Cloud Saves
     private let cloudSaveStore: CloudSaveBookmarkStore
     private let cloudSaveCoordinator: CloudSaveCoordinator
@@ -402,9 +443,15 @@ public final class PlayerModel {
         guest: DusklightEngineGuest = MockDusklightGuest(),
         initialMods: [ModEntry]? = nil,
         cloudSaveStore: CloudSaveBookmarkStore = CloudSaveBookmarkStore(),
-        cloudSaveCoordinator: CloudSaveCoordinator? = nil
+        cloudSaveCoordinator: CloudSaveCoordinator? = nil,
+        defaults: UserDefaults = .standard
     ) {
         self.guest = guest
+        self.preferences = defaults
+        if let stored = defaults.object(forKey: Self.faceButtonLayoutDefaultsKey) as? Int,
+           let layout = FaceButtonLayout(rawValue: stored) {
+            self.faceButtonLayout = layout
+        }
         self.mods = initialMods ?? Self.defaultSampleMods()
         self.cloudSaveStore = cloudSaveStore
         self.cloudSaveCoordinator = cloudSaveCoordinator ?? CloudSaveCoordinator(store: cloudSaveStore)
@@ -416,6 +463,7 @@ public final class PlayerModel {
         }
         self.guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
         self.guest.applyMods(self.mods)
+        self.guest.applyFaceButtonLayout(faceButtonLayout)
     }
 
     public func togglePause() {

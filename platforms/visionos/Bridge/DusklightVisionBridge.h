@@ -70,6 +70,11 @@ bool dusk_vision_bridge_save_screenshot(DuskVisionBridgeRef bridge, const char* 
 // on a downsampled grid (proves true per-eye stereo disparity > 0 in 3D, == 0 in 2D).
 float dusk_vision_bridge_compare_eyes_l1(DuskVisionBridgeRef bridge);
 
+// Face Button Layout for Nintendo controllers (Switch Pro, Joy-Con pair):
+// 0 = Automatic, 1 = Nintendo Labels (printed letter), 2 = Positional.
+// Applies immediately to connected controllers and to controllers connected later.
+void dusk_vision_bridge_set_face_button_layout(int32_t mode);
+
 // Ensure Dusklight ConfigPath-compatible directories exist under documentsPath:
 // texture_replacements/, mods/, Disc/, Screenshots/
 bool dusk_vision_bridge_ensure_mod_dirs(const char* documentsPath);
