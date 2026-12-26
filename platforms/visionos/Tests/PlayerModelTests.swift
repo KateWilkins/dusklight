@@ -2,32 +2,44 @@ import XCTest
 @testable import DusklightVision
 
 final class PlayerModelTests: XCTestCase {
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "test.dusklight.playerModel.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)!
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        suiteName = nil
+        super.tearDown()
+    }
+
     func testPauseResumeAndSettingsDoNotPause() {
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let model = PlayerModel(guest: guest, defaults: defaults)
 
         XCTAssertFalse(model.userPaused)
         XCTAssertEqual(guest.pauseCount, 0)
         XCTAssertEqual(guest.resumeCount, 0)
 
-        // Opening settings keeps game running
         model.openSettings()
         XCTAssertEqual(model.mode, .settings)
         XCTAssertFalse(model.userPaused)
         XCTAssertEqual(guest.pauseCount, 0)
 
-        // Explicit pause toggles guest
         model.togglePause()
         XCTAssertTrue(model.userPaused)
         XCTAssertEqual(guest.pauseCount, 1)
 
-        // Closing settings preserves user's chosen pause state
         model.closeSheet()
         XCTAssertEqual(model.mode, .play)
         XCTAssertTrue(model.userPaused)
         XCTAssertEqual(guest.resumeCount, 0)
 
-        // Resume
         model.togglePause()
         XCTAssertFalse(model.userPaused)
         XCTAssertEqual(guest.resumeCount, 1)
@@ -35,7 +47,7 @@ final class PlayerModelTests: XCTestCase {
 
     func testStereoToggleRemembersLastStereoMode() {
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let model = PlayerModel(guest: guest, defaults: defaults)
 
         XCTAssertEqual(model.renderMode, .window2D)
         model.toggleStereo()
@@ -52,7 +64,7 @@ final class PlayerModelTests: XCTestCase {
 
     func testSpatialScreenshotFlagFollowsStereoMode() {
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let model = PlayerModel(guest: guest, defaults: defaults)
 
         model.takeScreenshot()
         XCTAssertEqual(guest.screenshotCount, 1)
@@ -66,7 +78,7 @@ final class PlayerModelTests: XCTestCase {
 
     func testModToggleAndImportValidation() throws {
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let model = PlayerModel(guest: guest, defaults: defaults)
         let firstId = try XCTUnwrap(model.mods.first?.id)
         let initial = try XCTUnwrap(model.mods.first?.enabled)
 
@@ -82,7 +94,7 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testDiscImportValidation() throws {
-        let model = PlayerModel(guest: MockDusklightGuest())
+        let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
         let rvz = try model.importDisc(from: URL(fileURLWithPath: "/tmp/TwilightPrincess.rvz"))
         XCTAssertEqual(rvz.format, "RVZ")
         XCTAssertEqual(model.discInfo?.fileName, "TwilightPrincess.rvz")
@@ -91,10 +103,6 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testStereoDefaultsAndConvergencePropagation() {
-        let suiteName = "test.dusklight.stereoDefaults.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let guest = MockDusklightGuest()
         let model = PlayerModel(guest: guest, defaults: defaults)
 
@@ -113,10 +121,6 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testHeadsetIpdDefaultsToHumanScale() {
-        let suiteName = "test.dusklight.headsetIpd.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let guest = MockDusklightGuest()
         let model = PlayerModel(guest: guest, defaults: defaults)
 
@@ -135,10 +139,6 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testMeasuredIpdDrivesStereoDepthAndPropagatesToBridge() {
-        let suiteName = "test.dusklight.measuredIpd.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let guest = MockDusklightGuest()
         let model = PlayerModel(guest: guest, defaults: defaults)
         model.renderMode = .stereoWindow
@@ -155,10 +155,6 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testMeasuredIpdIsClampedToAdultRange() {
-        let suiteName = "test.dusklight.clampedIpd.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let guest = MockDusklightGuest()
         let model = PlayerModel(guest: guest, defaults: defaults)
 
@@ -170,7 +166,6 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertEqual(model.measuredIpdMeters, 0.085, accuracy: 1e-9)
         XCTAssertEqual(guest.lastStereoDepth, (0.085 / 0.12) * PlayerModel.defaultStereoStrength, accuracy: 1e-6)
 
-        // Invalid readings are ignored and leave the last good value.
         model.applyMeasuredIpd(.nan)
         model.applyMeasuredIpd(0)
         model.applyMeasuredIpd(-0.06)
@@ -178,10 +173,6 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testStereoStrengthPersistsClampsAndScalesIpd() {
-        let suiteName = "test.dusklight.stereoStrength.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let guest = MockDusklightGuest()
         let model = PlayerModel(guest: guest, defaults: defaults)
         model.applyMeasuredIpd(0.064)
@@ -203,10 +194,6 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testFocalPlaneConvergencePersistsClampsAndPropagates() {
-        let suiteName = "test.dusklight.focalPlane.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let guest = MockDusklightGuest()
         let model = PlayerModel(guest: guest, defaults: defaults)
         XCTAssertEqual(model.convergenceDistance, 360.0, accuracy: 1e-6)
@@ -226,10 +213,6 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testPortalGlassDepthPersistsAndClamps() {
-        let suiteName = "test.dusklight.portalGlassDepth.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
         XCTAssertEqual(model.portalGlassDepthUnits, 150.0, accuracy: 1e-6)
 

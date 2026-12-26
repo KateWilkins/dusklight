@@ -64,6 +64,17 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DusklightVision.app/DusklightVision"
         BUNDLE_LOADER: "$(TEST_HOST)"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++23"
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Bridge"
+          - "$(SRCROOT)/../../src"
+          - "$(SRCROOT)/../../include"
+          - "$(SRCROOT)/../../libs/JSystem/include"
+          - "$(SRCROOT)/../../extern/aurora/include"
+          - "$(SRCROOT)/../../extern/aurora/include/dolphin"
+          - "$(SRCROOT)/../../libs/dolphin/include"
+          - "$(SRCROOT)/../../extern/aurora/lib"
 
   DusklightVisionUITests:
     type: bundle.ui-testing

@@ -659,7 +659,6 @@ void dusk_vision_bridge_destroy(DuskVisionBridgeRef bridge) {
 
 void dusk_vision_bridge_encode_consumer_wait(DuskVisionBridgeRef bridge, void* mtlCommandBuffer) {
     if (!bridge || !mtlCommandBuffer || !bridge->blitDoneEvent) return;
-    if (!bridge->nativeEngineStarted.load(std::memory_order_acquire)) return;
     id<MTLCommandBuffer> cmdBuf = (__bridge id<MTLCommandBuffer>)mtlCommandBuffer;
     const uint64_t v = bridge->blitDoneValue;
     if (v == 0) return;
@@ -1057,6 +1056,10 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
             }
         }
 
+        const uint64_t signalValue = ++bridge->blitDoneValue;
+        if (bridge->blitDoneEvent) {
+            [cmdBuf encodeSignalEvent:bridge->blitDoneEvent value:signalValue];
+        }
         [cmdBuf commit];
     }
 
@@ -1093,6 +1096,17 @@ double dusk_vision_bridge_get_fps(DuskVisionBridgeRef bridge) {
 float dusk_vision_bridge_compare_eyes_l1(DuskVisionBridgeRef bridge) {
     if (!bridge || !bridge->eyeColor[0] || !bridge->eyeColor[1]) return 0.0f;
 
+    // Synchronize with all prior GPU writes on bridge->queue before CPU texture readback.
+    @autoreleasepool {
+        if (bridge->queue) {
+            id<MTLCommandBuffer> syncBuf = [bridge->queue commandBuffer];
+            if (syncBuf) {
+                [syncBuf commit];
+                [syncBuf waitUntilCompleted];
+            }
+        }
+    }
+
     const uint32_t w = bridge->width;
     const uint32_t h = bridge->height;
     const size_t bytesPerRow = (size_t)w * 8; // RGBA16Float = 8 bytes/pixel
@@ -1128,6 +1142,16 @@ float dusk_vision_bridge_compare_eyes_l1(DuskVisionBridgeRef bridge) {
 
 bool dusk_vision_bridge_save_screenshot(DuskVisionBridgeRef bridge, const char* filePath, bool spatialSideBySide) {
     if (!bridge || !filePath || !bridge->eyeColor[0]) return false;
+
+    @autoreleasepool {
+        if (bridge->queue) {
+            id<MTLCommandBuffer> syncBuf = [bridge->queue commandBuffer];
+            if (syncBuf) {
+                [syncBuf commit];
+                [syncBuf waitUntilCompleted];
+            }
+        }
+    }
 
     const uint32_t w = bridge->width;
     const uint32_t h = bridge->height;

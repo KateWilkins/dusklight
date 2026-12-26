@@ -201,4 +201,118 @@ final class CloudSaveSyncTests: XCTestCase {
         XCTAssertEqual(normal.name, "01-GZ2E-gczelda2.gci")
         XCTAssertFalse(normal.isPlaceholder)
     }
+
+    func testEqualMtimeDifferentContentIsSkippedWithoutOverwritingEitherSide() throws {
+        let rel = "USA/Card A/01-GZ2E-gczelda2.gci"
+        let ts = Date(timeIntervalSince1970: 1_700_005_000)
+
+        try writeFile(root: localRoot, relativePath: rel, content: "LOCAL_VARIANT_A", mtime: ts)
+        try writeFile(root: cloudRoot, relativePath: rel, content: "CLOUD_VARIANT_B", mtime: ts)
+
+        let result = try CloudSaveSyncEngine.sync(
+            enabled: true,
+            localRoot: localRoot,
+            cloudRoot: cloudRoot,
+            backupRoot: backupRoot
+        )
+
+        XCTAssertEqual(result.skipped, [rel])
+        XCTAssertTrue(result.pulled.isEmpty)
+        XCTAssertTrue(result.pushed.isEmpty)
+        XCTAssertEqual(try readString(root: localRoot, relativePath: rel), "LOCAL_VARIANT_A")
+        XCTAssertEqual(try readString(root: cloudRoot, relativePath: rel), "CLOUD_VARIANT_B")
+    }
+
+    func testBackToBackSyncIsIdempotentAndPreservesMtime() throws {
+        let rel = "USA/Card A/01-GZ2E-gczelda2.gci"
+        let ts = Date(timeIntervalSince1970: 1_700_006_000)
+        try writeFile(root: localRoot, relativePath: rel, content: "SAVE_V1", mtime: ts)
+
+        let first = try CloudSaveSyncEngine.sync(
+            enabled: true,
+            localRoot: localRoot,
+            cloudRoot: cloudRoot,
+            backupRoot: backupRoot
+        )
+        XCTAssertEqual(first.pushed, [rel])
+
+        let cloudAttrs = try FileManager.default.attributesOfItem(atPath: cloudRoot.appendingPathComponent(rel).path)
+        let cloudMtime = try XCTUnwrap(cloudAttrs[.modificationDate] as? Date)
+        XCTAssertEqual(cloudMtime.timeIntervalSince1970, ts.timeIntervalSince1970, accuracy: 2.0)
+
+        let second = try CloudSaveSyncEngine.sync(
+            enabled: true,
+            localRoot: localRoot,
+            cloudRoot: cloudRoot,
+            backupRoot: backupRoot
+        )
+        XCTAssertTrue(second.pushed.isEmpty)
+        XCTAssertTrue(second.pulled.isEmpty)
+        XCTAssertEqual(second.unchanged, [rel])
+    }
+
+    func testMissingCloudFolderThrowsFolderUnavailable() {
+        let missing = tempRoot.appendingPathComponent("does-not-exist", isDirectory: true)
+        XCTAssertThrowsError(
+            try CloudSaveSyncEngine.sync(
+                enabled: true,
+                localRoot: localRoot,
+                cloudRoot: missing,
+                backupRoot: backupRoot
+            )
+        ) { error in
+            guard case CloudSaveSyncError.folderUnavailable = error else {
+                return XCTFail("Expected folderUnavailable, got \(error)")
+            }
+        }
+    }
+
+    func testRawCardModsSidecarDirectoryIsSynced() throws {
+        let rel = "MemoryCardA.USA.raw.mods/patch.bin"
+        let ts = Date(timeIntervalSince1970: 1_700_007_000)
+        try writeFile(root: localRoot, relativePath: rel, content: "MOD_DATA", mtime: ts)
+
+        let result = try CloudSaveSyncEngine.sync(
+            enabled: true,
+            localRoot: localRoot,
+            cloudRoot: cloudRoot,
+            backupRoot: backupRoot
+        )
+        XCTAssertEqual(result.pushed, [rel])
+        XCTAssertEqual(try readString(root: cloudRoot, relativePath: rel), "MOD_DATA")
+    }
+
+    func testCloudSaveCoordinatorSyncIfLocalChangedOnlySyncsOnMutation() async throws {
+        let suiteName = "test.dusklight.cloudCoordinator.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = CloudSaveBookmarkStore(defaults: defaults, keyPrefix: "test.cloud")
+        try store.storeFolder(cloudRoot)
+        store.isEnabled = true
+
+        let coordinator = CloudSaveCoordinator(store: store, localRoot: localRoot, backupRoot: backupRoot)
+
+        // No local saves yet -> syncIfLocalChanged returns nil.
+        let initial = try await coordinator.syncIfLocalChanged()
+        XCTAssertNil(initial)
+
+        // Writing a local save triggers a sync.
+        let rel = "USA/Card A/01-GZ2E-gczelda2.gci"
+        let t1 = Date(timeIntervalSince1970: 1_700_008_000)
+        try writeFile(root: localRoot, relativePath: rel, content: "SAVE_1", mtime: t1)
+        let synced1 = try await coordinator.syncIfLocalChanged()
+        XCTAssertEqual(synced1?.pushed, [rel])
+
+        // Polling again without changes is a no-op (returns nil).
+        let noop = try await coordinator.syncIfLocalChanged()
+        XCTAssertNil(noop)
+
+        // Updating local save triggers another sync.
+        let t2 = Date(timeIntervalSince1970: 1_700_008_120)
+        try writeFile(root: localRoot, relativePath: rel, content: "SAVE_2_UPDATED", mtime: t2)
+        let synced2 = try await coordinator.syncIfLocalChanged()
+        XCTAssertEqual(synced2?.pushed, [rel])
+        XCTAssertEqual(try readString(root: cloudRoot, relativePath: rel), "SAVE_2_UPDATED")
+    }
 }

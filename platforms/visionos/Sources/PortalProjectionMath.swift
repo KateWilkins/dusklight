@@ -1,14 +1,8 @@
 import simd
 
-/// Pure math for off-axis asymmetric frustum stereo and Kooima head-tracked 3D Portal rendering.
+/// Pure math for Kooima head-tracked 3D Portal placement and eye-parameter conversion.
+/// Actual off-axis & Kooima GX projection matrices are computed in C++ (src/dusk/vision_stereo.cpp).
 public enum PortalProjectionMath {
-    public enum Eye: Int, Sendable {
-        case left = 0
-        case right = 1
-
-        public var sign: Float { self == .left ? -1.0 : 1.0 }
-    }
-
     /// Portal-local eye position and portal rectangle dimensions in Twilight Princess game units.
     public struct KooimaPortalEye: Equatable, Sendable {
         public let ex: Float
@@ -26,43 +20,6 @@ public enum PortalProjectionMath {
             self.halfHeight = halfHeight
             self.refDistance = refDistance
         }
-    }
-
-    /// Off-axis asymmetric perspective projection matrix (Metal NDC: z in [0, 1], right-handed -Z forward).
-    /// Eliminates toe-in keystone distortion and aligns zero parallax at `convergenceMeters`.
-    public static func asymmetricFrustum(
-        eye: Eye,
-        fovYRadians: Float,
-        aspect: Float,
-        nearZ: Float,
-        farZ: Float,
-        ipdMeters: Float,
-        convergenceMeters: Float
-    ) -> simd_float4x4 {
-        let top = nearZ * tan(fovYRadians * 0.5)
-        let bottom = -top
-        let halfWidth = top * aspect
-        let frustumShift = -eye.sign * (ipdMeters * 0.5) * (nearZ / max(convergenceMeters, nearZ + 0.01))
-        let left = -halfWidth + frustumShift
-        let right = halfWidth + frustumShift
-
-        let rl = right - left
-        let tb = top - bottom
-        let nf = nearZ - farZ
-
-        var m = simd_float4x4(0)
-        m.columns.0 = SIMD4<Float>((2.0 * nearZ) / rl, 0, 0, 0)
-        m.columns.1 = SIMD4<Float>(0, (2.0 * nearZ) / tb, 0, 0)
-        m.columns.2 = SIMD4<Float>((right + left) / rl, (top + bottom) / tb, farZ / nf, -1.0)
-        m.columns.3 = SIMD4<Float>(0, 0, (farZ * nearZ) / nf, 0)
-        return m
-    }
-
-    /// View-space horizontal eye offset translation for a given eye and IPD.
-    public static func eyeViewOffset(eye: Eye, ipdMeters: Float) -> simd_float4x4 {
-        var m = matrix_identity_float4x4
-        m.columns.3 = SIMD4<Float>(-eye.sign * ipdMeters * 0.5, 0, 0, 1)
-        return m
     }
 
     /// Transforms an eye's room-space position into the locked portal quad's local frame (in metres).
@@ -124,23 +81,6 @@ public enum PortalProjectionMath {
             halfHeight: max(portalHalfHeightMeters, 0.05) / scaleRef,
             refDistance: glass
         )
-    }
-
-    /// Pure 6-parameter Kooima off-axis projection matrix in GameCube/GX [-1, 0] depth
-    /// (Near = -1, Far = 0, matching C_MTXFrustum / GXSetProjection so Aurora's UseReversedZ
-    /// row-2 negation yields [+1, 0] reversed-Z).
-    public static func kooimaGXFrustum(eye: KooimaPortalEye, nearZ: Float, farZ: Float) -> simd_float4x4 {
-        let hw = max(eye.halfWidth, 1.0)
-        let hh = max(eye.halfHeight, 1.0)
-        let ez = max(eye.ez, 5.0)
-        let invFN = 1.0 / (farZ - nearZ)
-
-        var m = simd_float4x4(0)
-        m.columns.0 = SIMD4<Float>(ez / hw, 0, 0, 0)
-        m.columns.1 = SIMD4<Float>(0, ez / hh, 0, 0)
-        m.columns.2 = SIMD4<Float>(-eye.ex / hw, -eye.ey / hh, -nearZ * invFN, -1.0)
-        m.columns.3 = SIMD4<Float>(0, 0, -(farZ * nearZ) * invFN, 0)
-        return m
     }
 
     /// Places a portal window directly in front of the user's head pose at a given distance.
