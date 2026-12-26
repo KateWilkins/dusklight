@@ -24,6 +24,7 @@
 
 #if TARGET_PC
 #include "dusk/game_clock.h"
+#include "dusk/vision_stereo.hpp"
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/interp/user_interface.h"
 #include "dusk/settings.h"
@@ -711,7 +712,8 @@ void dMeter2Draw_c::exec(u32 i_status) {
 
 void dMeter2Draw_c::draw() {
 #if TARGET_PC
-    if (dusk::game_clock::is_presentation_frame()) {
+    if (dusk::game_clock::is_presentation_frame() &&
+        (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0)) {
         advance_fade_rows();
         if (dMeter2_c* meter = dMeter2Info_getMeterClass()) {
             meter->presentAnims();
@@ -1509,26 +1511,28 @@ void dMeter2Draw_c::drawPikari(f32 i_posX, f32 i_posY, f32* i_framep, f32 i_scal
         *i_framep = 0.0f;
     } else {
 #if TARGET_PC
-        const f32 previous = *i_framep;
-        const f32 frames = elapsedFrames >= 0.0f ? elapsedFrames : dusk::game_clock::original_frames();
-        const f32 next = previous + param_8 * frames;
-        const bool looping = param_9 == 1 || param_9 == 2 || param_9 == 3;
-        *i_framep = next > var_f31 ? (looping ? 18.0f : 0.0f) : next;
+        if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0) {
+            const f32 previous = *i_framep;
+            const f32 frames = elapsedFrames >= 0.0f ? elapsedFrames : dusk::game_clock::original_frames();
+            const f32 next = previous + param_8 * frames;
+            const bool looping = param_9 == 1 || param_9 == 2 || param_9 == 3;
+            *i_framep = next > var_f31 ? (looping ? 18.0f : 0.0f) : next;
 
-        if (previous <= 18.0f && next > 18.0f) {
-            switch (param_9) {
-            case 1:
-                mDoAud_seStart(Z2SE_NAVI_BLINK, NULL, 0, 0);
-                break;
-            case 2:
-                mDoAud_seStart(Z2SE_SY_ITEM_COMBINE_ICON, NULL, 0, 0);
-                break;
-            case 3:
-                if (i_framep == &field_0x738) {
-                    mDoAud_seStart(Z2SE_SY_HINT_BUTTON_BLINK, NULL, 0, 0);
-                    dMeter2Info_set2DVibration();
+            if (previous <= 18.0f && next > 18.0f) {
+                switch (param_9) {
+                case 1:
+                    mDoAud_seStart(Z2SE_NAVI_BLINK, NULL, 0, 0);
+                    break;
+                case 2:
+                    mDoAud_seStart(Z2SE_SY_ITEM_COMBINE_ICON, NULL, 0, 0);
+                    break;
+                case 3:
+                    if (i_framep == &field_0x738) {
+                        mDoAud_seStart(Z2SE_SY_HINT_BUTTON_BLINK, NULL, 0, 0);
+                        dMeter2Info_set2DVibration();
+                    }
+                    break;
                 }
-                break;
             }
         }
 #else

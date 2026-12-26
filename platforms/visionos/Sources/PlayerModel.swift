@@ -171,7 +171,7 @@ public final class MockDusklightGuest: DusklightEngineGuest {
     public private(set) var quitCount = 0
     public private(set) var lastRenderMode: RenderMode = .window2D
     public private(set) var lastStereoDepth: Double = 0.525
-    public private(set) var lastConvergenceDistance: Double = 360.0
+    public private(set) var lastConvergenceDistance: Double = 150.0
     public private(set) var appliedMods: [ModEntry] = []
     public private(set) var lastFaceButtonLayout: FaceButtonLayout = .automatic
     public private(set) var faceButtonLayoutApplyCount = 0
@@ -307,7 +307,7 @@ public final class PlayerModel {
     }
 
     /// 3D Window convergence plane distance in Twilight Princess game units (~1 unit = 1 cm).
-    public var convergenceDistance: Double = 360.0 {
+    public var convergenceDistance: Double = 150.0 {
         didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance) }
     }
 

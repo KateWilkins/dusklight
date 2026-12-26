@@ -20,6 +20,7 @@
 
 #if TARGET_PC
 #include "dusk/action_bindings.h"
+#include "dusk/vision_stereo.hpp"
 #include "dusk/game_clock.h"
 #include "dusk/interp/user_interface.h"
 #include "dusk/settings.h"
@@ -637,7 +638,8 @@ void dMeterMap_c::_draw() {
 
 void dMeterMap_c::draw() {
 #if TARGET_PC
-    if (dusk::game_clock::is_presentation_frame()) {
+    const bool isFirstEye = !dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0;
+    if (dusk::game_clock::is_presentation_frame() && isFirstEye) {
         if (dMeter2_c* meter = dMeter2Info_getMeterClass()) {
             meter->presentMap();
         }
@@ -657,7 +659,9 @@ void dMeterMap_c::draw() {
         f32 drawPosY = mDrawPosY;
 
 #if TARGET_PC
-        dusk::vdt::present_addCalc(&mSlidePositionOffset, mSlidePositionOffsetTarget, 0.5f, 60.0f, 10.0f);
+        if (isFirstEye) {
+            dusk::vdt::present_addCalc(&mSlidePositionOffset, mSlidePositionOffsetTarget, 0.5f, 60.0f, 10.0f);
+        }
         mDrawPosX = mSlidePositionOffset + getMapDispEdgeLeftX_Layout();
         drawPosX = mDrawPosX;
 #endif

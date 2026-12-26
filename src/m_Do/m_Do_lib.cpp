@@ -9,6 +9,9 @@
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_com_inf_game.h"
 #include <types.h>
+#if TARGET_PC
+#include "dusk/vision_stereo.hpp"
+#endif
 
 u32 mDoLib_setResTimgObj(ResTIMG const* i_img, TGXTexObj* o_texObj, u32 tlut_name,
                          TGXTlutObj* o_tlutObj) {
@@ -67,13 +70,22 @@ void mDoLib_project(Vec* src, Vec* dst) {
 
     { int unused; }
 
-    Vec multVec;
-    cMtx_multVec(*dComIfGd_getProjViewMtx(), src, &multVec);
+#if TARGET_PC
+    Mtx44 eyeProjViewMtx;
+    const Mtx44* projViewMtx = dusk::vision::get_active_eye_proj_view_mtx(eyeProjViewMtx)
+                                   ? &eyeProjViewMtx
+                                   : dComIfGd_getProjViewMtx();
+#else
+    const Mtx44* projViewMtx = dComIfGd_getProjViewMtx();
+#endif
 
-    f32 calcFloat = (src->x * (*dComIfGd_getProjViewMtx())[3][0]) +
-                    (src->y * (*dComIfGd_getProjViewMtx())[3][1]) +
-                    (src->z * (*dComIfGd_getProjViewMtx())[3][2]) +
-                    (*dComIfGd_getProjViewMtx())[3][3];
+    Vec multVec;
+    cMtx_multVec(*projViewMtx, src, &multVec);
+
+    f32 calcFloat = (src->x * (*projViewMtx)[3][0]) +
+                    (src->y * (*projViewMtx)[3][1]) +
+                    (src->z * (*projViewMtx)[3][2]) +
+                    (*projViewMtx)[3][3];
     if (multVec.z >= 0.0f) {
         multVec.z = 0.0f;
     }

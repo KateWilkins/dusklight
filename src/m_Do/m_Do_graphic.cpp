@@ -479,17 +479,22 @@ void darwFilter(GXColor matColor) {
 
 void mDoGph_gInf_c::calcFade() {
     if (mFade != 0) {
-        mFadeRate += mFadeSpeed IF_DUSK(* dusk::game_clock::original_frames());
+#if TARGET_PC
+        if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0)
+#endif
+        {
+            mFadeRate += mFadeSpeed IF_DUSK(* dusk::game_clock::original_frames());
 
-        if (mFadeRate < 0.0f) {
-            mFadeRate = 0.0f;
-            mFade = 0;
-        } else {
-            if (mFadeRate > 1.0f) {
-                mFadeRate = 1.0f;
+            if (mFadeRate < 0.0f) {
+                mFadeRate = 0.0f;
+                mFade = 0;
+            } else {
+                if (mFadeRate > 1.0f) {
+                    mFadeRate = 1.0f;
+                }
             }
+            mFadeColor.a = 255.0f * mFadeRate;
         }
-        mFadeColor.a = 255.0f * mFadeRate;
     } else {
         if (dComIfG_getBrightness() != 255) {
             mFadeColor.r = 0;
@@ -2205,7 +2210,13 @@ int mDoGph_Painter() {
     #endif
 
     GXSetAlphaUpdate(GX_DISABLE);
+#if TARGET_PC
+    if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == dusk::vision::eye_count() - 1) {
+        mDoGph_gInf_c::setBackColor(g_clearColor);
+    }
+#else
     mDoGph_gInf_c::setBackColor(g_clearColor);
+#endif
 
     j3dSys.drawInit();
     GXSetDither(GX_ENABLE);
@@ -2259,6 +2270,7 @@ int mDoGph_Painter() {
                 std::memcpy(camera_p->view.projMtx, eyeMats.projMtx, sizeof(Mtx44));
                 cMtx_inverse(camera_p->view.viewMtx, camera_p->view.invViewMtx);
                 cMtx_concatProjView(camera_p->view.projMtx, camera_p->view.viewMtx, camera_p->view.projViewMtx);
+                dusk::vision::set_active_eye_proj_view_mtx(camera_p->view.projViewMtx);
             }
 #endif
 
@@ -2717,13 +2729,7 @@ int mDoGph_Painter() {
                 if (strcmp(dComIfGp_getStartStageName(), "F_SP127") != 0 &&
                     (mDoGph_gInf_c::isFade() & 0x80) == 0)
                 {
-                    #if TARGET_PC
-                    if (!visionStereoActive || visionEye == 0) {
-                        mDoGph_gInf_c::calcFade();
-                    }
-#else
                     mDoGph_gInf_c::calcFade();
-#endif
                 }
 
                 #if DEBUG
@@ -2796,13 +2802,7 @@ int mDoGph_Painter() {
     #endif
 
     GXSetClipMode(GX_CLIP_ENABLE);
-#if TARGET_PC
-    if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0) {
-        dDlst_list_c::calcWipe();
-    }
-#else
     dDlst_list_c::calcWipe();
-#endif
     j3dSys.reinitGX();
 
     ortho.setOrtho(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(),
@@ -2856,13 +2856,7 @@ int mDoGph_Painter() {
 
         if (strcmp(dComIfGp_getStartStageName(), "F_SP127") == 0 || (mDoGph_gInf_c::isFade() & 0x80) != 0)
         {
-#if TARGET_PC
-            if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0) {
-                mDoGph_gInf_c::calcFade();
-            }
-#else
             mDoGph_gInf_c::calcFade();
-#endif
         }
 
         GX_DEBUG_GROUP(dComIfGp_particle_draw2DmenuFore, &draw_info3);
@@ -2901,10 +2895,20 @@ int mDoGph_Painter() {
     dusk::g_imguiConsole.PostDraw();
 #endif
 
+#if TARGET_PC
+    dusk::vision::clear_active_eye_proj_view_mtx();
+#endif
+
     mDoGph_gInf_c::endRender();
 
     #if WIDESCREEN_SUPPORT
+#if TARGET_PC
+    if (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == dusk::vision::eye_count() - 1) {
+        mDoGph_gInf_c::offWideZoom();
+    }
+#else
     mDoGph_gInf_c::offWideZoom();
+#endif
     #endif
     return 1;
 }

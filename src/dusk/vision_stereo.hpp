@@ -57,6 +57,12 @@ void clear_portal_eye_params() noexcept;
 // given Twilight Princess's base camera view (3x4) and perspective projection (4x4).
 EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const float baseProj[4][4]) noexcept;
 
+// Active eye's projViewMtx (4x4) for world-to-screen projections (e.g. mDoLib_project aiming reticles)
+// during stereo 2D HUD passes after camera_p->view.projViewMtx is restored.
+void set_active_eye_proj_view_mtx(const float mtx[4][4]) noexcept;
+void clear_active_eye_proj_view_mtx() noexcept;
+bool get_active_eye_proj_view_mtx(float out[4][4]) noexcept;
+
 // Eye pass lifecycle hooks (called from mDoGph_Painter around each eye's 3D pass).
 void begin_eye_pass(int eye) noexcept;
 void end_eye_pass(int eye) noexcept;

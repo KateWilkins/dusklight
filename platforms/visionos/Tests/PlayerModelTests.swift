@@ -95,12 +95,12 @@ final class PlayerModelTests: XCTestCase {
         let model = PlayerModel(guest: guest)
 
         XCTAssertEqual(model.stereoDepth, 0.525, accuracy: 1e-6)
-        XCTAssertEqual(model.convergenceDistance, 360.0, accuracy: 1e-6)
+        XCTAssertEqual(model.convergenceDistance, 150.0, accuracy: 1e-6)
         XCTAssertEqual(model.portalWorldScale, 0.0090, accuracy: 1e-6)
         XCTAssertEqual(model.portalGlassDepthUnits, 150.0, accuracy: 1e-6)
         XCTAssertEqual(model.portalWidthMeters, 1.60, accuracy: 1e-6)
         XCTAssertEqual(guest.lastStereoDepth, 0.525, accuracy: 1e-6)
-        XCTAssertEqual(guest.lastConvergenceDistance, 360.0, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastConvergenceDistance, 150.0, accuracy: 1e-6)
 
         model.convergenceDistance = 480.0
         XCTAssertEqual(guest.lastConvergenceDistance, 480.0, accuracy: 1e-6)

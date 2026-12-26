@@ -452,12 +452,13 @@ void daPy_sightPacket_c::draw() {
 
 void daPy_sightPacket_c::setSight(IF_DUSK(bool registerPacket)) {
     Vec proj;
-    mDoLib_project(&mPos, &proj);
 #if TARGET_PC
     auto& positions = dusk::interp::get<dusk::interp::Samples<cXyz>>(this);
-    const cXyz screen(proj);
-    positions.capture(&screen, 1);
-    proj = positions.read(0, screen);
+    positions.capture(&mPos, 1);
+    cXyz worldPos = positions.read(0, mPos);
+    mDoLib_project(&worldPos, &proj);
+#else
+    mDoLib_project(&mPos, &proj);
 #endif
     mDoMtx_stack_c::transS(proj.x, proj.y, proj.z);
     mDoMtx_stack_c::scaleM(32.0f, 32.0f, 32.0f);

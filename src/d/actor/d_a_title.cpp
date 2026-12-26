@@ -20,6 +20,7 @@
 
 #if TARGET_PC
 #include "dusk/game_clock.h"
+#include "dusk/vision_stereo.hpp"
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/interp/user_interface.h"
 #include "dusk/version.hpp"
@@ -419,7 +420,8 @@ int daTitle_c::getDemoPrm() {
 
 int daTitle_c::Draw() {
 #if TARGET_PC
-    if (field_0x600 != NULL && dusk::game_clock::is_presentation_frame()) {
+    if (field_0x600 != NULL && dusk::game_clock::is_presentation_frame() &&
+        (!dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0)) {
         if (!fopOvlpM_IsPeek() && !mDoRst::isReset()) {
             KeyWaitAnm();
         }

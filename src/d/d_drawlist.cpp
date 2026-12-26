@@ -15,6 +15,7 @@
 
 #if TARGET_PC
 #include "dusk/game_clock.h"
+#include "dusk/vision_stereo.hpp"
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/logging.h"
 #include "helpers/gx_helper.h"
@@ -2069,7 +2070,29 @@ void dDlst_list_c::wipeIn(f32 i_wipeSpeed) {
 
 void dDlst_list_c::calcWipe() {
     if (mWipe) {
-        mWipeRate += mWipeSpeed IF_DUSK(* dusk::game_clock::original_frames());
+#if TARGET_PC
+        static bool sWipeFinishPending = false;
+        const bool isFirstEye = !dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0;
+        const bool isLastEye = !dusk::vision::is_stereo_active() || dusk::vision::current_eye() == dusk::vision::eye_count() - 1;
+        if (isFirstEye) {
+            sWipeFinishPending = false;
+            mWipeRate += mWipeSpeed * dusk::game_clock::original_frames();
+            if (mWipeRate < 0.0f) {
+                mWipeRate = 0.0f;
+            } else if (mWipeRate > 1.0f) {
+                mWipeRate = 1.0f;
+                sWipeFinishPending = true;
+            }
+        }
+        mWipeDlst.setScaleX(mWipeRate * 2.0f);
+        mWipeDlst.setScaleY(mWipeDlst.getScaleX() * 1.218f);
+        dComIfGd_set2DXlu(&mWipeDlst);
+        if (sWipeFinishPending && isLastEye) {
+            mWipe = false;
+            sWipeFinishPending = false;
+        }
+#else
+        mWipeRate += mWipeSpeed;
         if (mWipeRate < 0.0f) {
             mWipeRate = 0.0f;
         } else if (mWipeRate > 1.0f) {
@@ -2079,6 +2102,7 @@ void dDlst_list_c::calcWipe() {
         mWipeDlst.setScaleX(mWipeRate * 2.0f);
         mWipeDlst.setScaleY(mWipeDlst.getScaleX() * 1.218f);
         dComIfGd_set2DXlu(&mWipeDlst);
+#endif
     }
 }
 

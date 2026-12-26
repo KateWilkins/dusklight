@@ -11,7 +11,7 @@ namespace {
 
 std::atomic<int32_t> g_stereoMode{static_cast<int32_t>(StereoMode::Window2D)};
 std::atomic<float> g_stereoDepth{0.525f};
-std::atomic<float> g_convergenceUnits{360.0f};
+std::atomic<float> g_convergenceUnits{150.0f};
 std::atomic<int> g_currentEye{0};
 
 std::mutex g_portalMutex;
@@ -25,6 +25,9 @@ std::mutex g_callbackMutex;
 EyeCallback g_onBeginEye = nullptr;
 EyeCallback g_onEndEye = nullptr;
 void* g_callbackUserData = nullptr;
+
+thread_local bool g_hasActiveEyeProjViewMtx = false;
+thread_local float g_activeEyeProjViewMtx[4][4] = {};
 
 // Max full IPD in Twilight Princess world units (~1 unit = 1 cm; Link is ~160 units tall).
 // At default stereoDepth = 0.525, full IPD = 6.3 TP units (~6.3 cm, human eye spacing).
@@ -195,6 +198,27 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
     }
 
     return out;
+}
+
+void set_active_eye_proj_view_mtx(const float mtx[4][4]) noexcept {
+    if (mtx == nullptr) {
+        g_hasActiveEyeProjViewMtx = false;
+        return;
+    }
+    std::memcpy(g_activeEyeProjViewMtx, mtx, sizeof(g_activeEyeProjViewMtx));
+    g_hasActiveEyeProjViewMtx = true;
+}
+
+void clear_active_eye_proj_view_mtx() noexcept {
+    g_hasActiveEyeProjViewMtx = false;
+}
+
+bool get_active_eye_proj_view_mtx(float out[4][4]) noexcept {
+    if (!g_hasActiveEyeProjViewMtx || out == nullptr) {
+        return false;
+    }
+    std::memcpy(out, g_activeEyeProjViewMtx, sizeof(g_activeEyeProjViewMtx));
+    return true;
 }
 
 void begin_eye_pass(int eye) noexcept {
