@@ -29,12 +29,29 @@ void* g_callbackUserData = nullptr;
 thread_local bool g_hasActiveEyeProjViewMtx = false;
 thread_local float g_activeEyeProjViewMtx[4][4] = {};
 
-// Max full IPD in Twilight Princess world units (~1 unit = 1 cm; Link is ~160 units tall).
-// At default stereoDepth = 0.525, full IPD = 6.3 TP units (~6.3 cm, human eye spacing).
-constexpr float kMaxEyeSeparationUnits = 12.0f;
+// Strict behind-the-glass 3D Window disparity budget (half-disparity in NDC at infinity when depth = 1.0).
+// Full disparity at infinity = 2 * kMaxWindowHalfDisparityNdc = 0.090 NDC (4.5% of screen width,
+// comfortably within human IPD fusion limits on a 1.3-1.6 m window).
+constexpr float kMaxWindowHalfDisparityNdc = 0.045f;
+constexpr float kFallbackNearPlaneUnits = 5.0f;
 constexpr float kMinConvergenceUnits = 80.0f;
 constexpr float kMaxConvergenceUnits = 1200.0f;
 constexpr float kMinPortalEyeZUnits = 5.0f;
+
+// Extract positive near clip distance from a GameCube/Dolphin C_MTXPerspective matrix:
+//   proj[2][2] = -n / (f - n)
+//   proj[2][3] = -f * n / (f - n)
+// => proj[2][2] - 1 = -f / (f - n)  =>  n = proj[2][3] / (proj[2][2] - 1).
+float extract_near_plane(const float baseProj[4][4]) noexcept {
+    const float denom = baseProj[2][2] - 1.0f;
+    if (std::isfinite(denom) && std::isfinite(baseProj[2][3]) && denom < -1e-6f) {
+        const float n = baseProj[2][3] / denom;
+        if (std::isfinite(n) && n > 1e-3f) {
+            return n;
+        }
+    }
+    return kFallbackNearPlaneUnits;
+}
 
 } // namespace
 
@@ -133,6 +150,8 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
         return out;
     }
 
+    const float nearDist = extract_near_plane(baseProj);
+
     if (mode == StereoMode::ImmersivePortal) {
         PortalEyeParams p{};
         bool hasPortal = false;
@@ -153,13 +172,14 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
             const float halfH = std::max(p.halfH, 1.0f);
             const float ez = std::max(p.ez, kMinPortalEyeZUnits);
 
-            // Place the portal glass at z_view = -refDistance in TP's base camera space so that
-            // at the user's spawn position (ex=0, ey=0, ez=refDistance) the eye sits at the base
-            // camera origin. Moving the head translates the eye in base view space by
-            // (ex, ey, ez - refDistance), which shifts viewMtx translation by -(ex, ey, ez - refDistance).
+            // Strictly behind-the-glass invariant: never allow the portal glass plane to sit
+            // deeper into the scene than the camera's near clip plane (effectiveRefDist <= nearDist).
+            // For any visible vertex (z_view = -d <= -nearDist), d - effectiveRefDist >= 0, so
+            // disparity is strictly uncrossed (behind the glass, zero pop-out).
+            const float effectiveRefDist = std::min(p.refDistance, nearDist);
             out.viewMtx[0][3] = baseView[0][3] - p.ex;
             out.viewMtx[1][3] = baseView[1][3] - p.ey;
-            out.viewMtx[2][3] = baseView[2][3] - (ez - p.refDistance);
+            out.viewMtx[2][3] = baseView[2][3] - (ez - effectiveRefDist);
 
             // Pure 6-parameter Kooima off-axis frustum for the portal rectangle
             // [-halfW - ex, +halfW - ex] x [-halfH - ey, +halfH - ey] at distance ez,
@@ -178,23 +198,20 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
         }
     }
 
-    // True off-axis stereo frustum for 3D Window (Per-Eye) mode:
-    // Shift camera horizontally in view space (+halfIpd for left eye, -halfIpd for right eye)
-    // and apply the matching asymmetric frustum shear in projMtx[0][2] so objects at
-    // convergenceUnits sit cleanly on the window glass with zero vertical parallax.
+    // Strict behind-the-glass off-axis stereo frustum for 3D Window (Per-Eye) mode:
+    // Anchor zero-parallax at the camera's near clip plane (zeroParallaxDist = nearDist) so
+    // every visible vertex (z_v = -d <= -nearDist) satisfies:
+    //   x_ndc_right - x_ndc_left = 2 * halfDispNdc * (1 - nearDist / d) >= 0.
+    // All 3D geometry sits strictly behind the window glass (zero pop-out), while 2D HUD and
+    // dialogue boxes sit cleanly on the glass at 0 px disparity with zero occlusion conflict.
     const float depth = get_stereo_depth();
-    const float convergenceUnits = get_convergence_distance();
-    const float halfIpd = 0.5f * kMaxEyeSeparationUnits * depth;
-    const float eyeSign = (eye == 0) ? 1.0f : -1.0f;
-
-    out.viewMtx[0][3] += eyeSign * halfIpd;
-
-    // In Dolphin's perspective matrix, x_ndc = (proj[0][0]*x_v + proj[0][2]*z_v) / (-z_v).
-    // Shifting view x by +eyeSign*halfIpd requires shifting proj[0][2] by +eyeSign*halfIpd*proj[0][0]/convergence
-    // so that z_v = -convergence maps to the exact same screen x for both eyes.
     const float focalX = baseProj[0][0];
-    if (std::isfinite(focalX) && std::abs(focalX) > 1e-5f) {
-        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / convergenceUnits;
+    if (depth > 0.0f && std::isfinite(focalX) && std::abs(focalX) > 1e-5f) {
+        const float eyeSign = (eye == 0) ? 1.0f : -1.0f;
+        const float halfDispNdc = kMaxWindowHalfDisparityNdc * depth;
+        const float halfIpd = (halfDispNdc * nearDist) / std::abs(focalX);
+        out.viewMtx[0][3] += eyeSign * halfIpd;
+        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / nearDist;
     }
 
     return out;

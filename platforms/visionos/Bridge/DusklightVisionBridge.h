@@ -28,6 +28,10 @@ void dusk_vision_bridge_set_stereo_params(DuskVisionBridgeRef bridge, float ster
 void dusk_vision_bridge_set_paused(DuskVisionBridgeRef bridge, bool paused);
 bool dusk_vision_bridge_is_paused(DuskVisionBridgeRef bridge);
 
+// Request clean shutdown of the native Twilight Princess game loop and stop frame rendering.
+void dusk_vision_bridge_request_stop(DuskVisionBridgeRef bridge);
+bool dusk_vision_bridge_is_stop_requested(DuskVisionBridgeRef bridge);
+
 // Disc path & native Twilight Princess engine lifecycle
 void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path);
 bool dusk_vision_bridge_has_disc(DuskVisionBridgeRef bridge);

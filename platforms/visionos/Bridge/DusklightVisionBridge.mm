@@ -392,6 +392,7 @@ struct DuskVisionBridge {
     std::atomic<float> stereoDepth{0.525f};
     std::atomic<float> convergenceUnits{360.0f};
     std::atomic<bool> paused{false};
+    std::atomic<bool> stopRequested{false};
     std::atomic<uint64_t> frameIndex{0};
     std::atomic<double> fps{60.0};
 
@@ -701,6 +702,19 @@ bool dusk_vision_bridge_is_paused(DuskVisionBridgeRef bridge) {
     return bridge ? bridge->paused.load(std::memory_order_acquire) : false;
 }
 
+void dusk_vision_bridge_request_stop(DuskVisionBridgeRef bridge) {
+    if (!bridge) return;
+    bridge->stopRequested.store(true, std::memory_order_release);
+    bridge->paused.store(true, std::memory_order_release);
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    dusklight_vision_request_stop();
+#endif
+}
+
+bool dusk_vision_bridge_is_stop_requested(DuskVisionBridgeRef bridge) {
+    return bridge ? bridge->stopRequested.load(std::memory_order_acquire) : false;
+}
+
 #if defined(DUSK_HAS_NATIVE_ENGINE)
 struct NativeThreadLaunchArgs {
     DuskVisionBridge* bridge;
@@ -913,6 +927,7 @@ extern "C" void dusk_vision_bridge_publish_pair(int slot, int stereo) {
 
 bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeconds) {
     if (!bridge || !bridge->queue) return false;
+    if (bridge->stopRequested.load(std::memory_order_acquire)) return false;
 
     double dt = (bridge->lastTime > 0.0) ? (timeSeconds - bridge->lastTime) : (1.0 / 60.0);
     bridge->lastTime = timeSeconds;

@@ -102,6 +102,7 @@ struct PlayWindow: View {
     @State private var shaper = WindowShaper()
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
+    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
     /// Which ImmersiveSpace this window currently has open, if any.
     private enum OpenSpace { case none, portal, ipdProbe }
@@ -246,6 +247,20 @@ struct PlayWindow: View {
         }
         .onChange(of: model.portalRetryRequests) { _, _ in
             Task { await syncImmersiveSpaces() }
+        }
+        .onChange(of: model.gameRunning) { _, running in
+            guard !running, !isUITesting else { return }
+            Task { @MainActor in
+                if openSpace != .none {
+                    await dismissImmersiveSpace()
+                    openSpace = .none
+                }
+                // Give the native engine thread time to finish its clean shutdown before tearing down the scene.
+                try? await Task.sleep(for: .milliseconds(350))
+                dismissWindow(id: SceneID.play)
+                try? await Task.sleep(for: .milliseconds(150))
+                exit(0)
+            }
         }
     }
 

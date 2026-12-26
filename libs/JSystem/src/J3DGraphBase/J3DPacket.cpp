@@ -1,6 +1,9 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
 
 #include "JSystem/J3DGraphBase/J3DPacket.h"
+#if TARGET_PC
+#include "dusk/vision_stereo.hpp"
+#endif
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
@@ -345,6 +348,8 @@ void J3DShapePacket::prepareDraw() const {
 #if TARGET_PC
     if (mpModel->getMtxCalcMode() == 2) {
         mpModel->prepare_presentation_view();
+    } else if (dusk::vision::is_stereo_active()) {
+        mpModel->prepare_stereo_view();
     }
 #endif
     j3dSys.setShapePacket((J3DShapePacket*)this);

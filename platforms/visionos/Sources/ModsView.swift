@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Manages Dusklight mods and HD texture packs (.dusk archives or folders with mod.json).
+/// Installed mods & texture packs sheet showing the real contents of Documents/mods/.
 struct ModsView: View {
     @Bindable var model: PlayerModel
 
@@ -8,42 +8,46 @@ struct ModsView: View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(model.mods) { mod in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
+                    if model.mods.isEmpty {
+                        ContentUnavailableView(
+                            "No Mods Installed",
+                            systemImage: "puzzlepiece.extension",
+                            description: Text("Import a .dusk archive or mod folder to copy it into Documents/mods/.")
+                        )
+                    } else {
+                        ForEach(model.mods) { mod in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: iconName(for: mod.kind))
+                                    .font(.title3)
+                                    .foregroundStyle(.tint)
+                                    .frame(width: 28, height: 28)
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(mod.name)
                                         .font(.headline)
-                                    Text(mod.kind.rawValue)
+                                    Text("\(mod.author) · \(mod.kind.rawValue)")
                                         .font(.caption)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(.thinMaterial, in: Capsule())
+                                        .foregroundStyle(.secondary)
+                                    Text(mod.description)
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(2)
                                 }
-                                Text(mod.description)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                Text("v\(mod.version) · \(mod.author)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                Spacer()
+                                Button(role: .destructive) {
+                                    model.removeMod(id: mod.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("mod.remove.\(mod.id)")
                             }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { mod.enabled },
-                                set: { model.setModEnabled(id: mod.id, enabled: $0) }
-                            ))
-                            .labelsHidden()
-                            .accessibilityIdentifier("mod.toggle.\(mod.id)")
+                            .padding(.vertical, 2)
                         }
-                        .padding(.vertical, 2)
-                    }
-                    .onMove { offsets, destination in
-                        model.moveMods(from: offsets, to: destination)
                     }
                 } header: {
-                    Text("Load Order (Top = Highest Priority)")
+                    Text("Installed Mods (Documents/mods)")
                 } footer: {
-                    Text("HD texture packs (.dusk or folders), asset/audio overlays, and Luau script mods can be imported at runtime. Native C++ code mods are bundled and signed with the app.")
+                    Text("Dusklight automatically loads .dusk archives and mod folders placed in Documents/mods/ on launch. Imported or removed mods take effect the next time you launch.")
                 }
 
                 if let errorMessage = model.modImportError {
@@ -53,6 +57,9 @@ struct ModsView: View {
                 }
             }
             .navigationTitle("Mods & Textures")
+            .onAppear {
+                model.refreshInstalledMods()
+            }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -72,5 +79,14 @@ struct ModsView: View {
             }
         }
         .frame(minWidth: 560, minHeight: 520)
+    }
+
+    private func iconName(for kind: ModKind) -> String {
+        switch kind {
+        case .texturePack: return "photo.stack"
+        case .assetOverlay: return "shippingbox"
+        case .luauScript: return "scroll"
+        case .bundledCodeMod: return "cpu"
+        }
     }
 }

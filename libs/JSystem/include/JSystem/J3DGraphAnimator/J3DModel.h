@@ -81,6 +81,7 @@ public:
 #if TARGET_PC
     void calc_presentation_base_mtx();
     void prepare_presentation_view();
+    void prepare_stereo_view();
 #endif
 
     J3DModelData* getModelData() { return mModelData; }
@@ -137,6 +138,8 @@ public:
     /* 0xD8 */ J3DUnkCalc2* mUnkCalc2;
 #if TARGET_PC
     Mtx mPresentationBase;
+    bool mHasStereoViewMtx = false;
+    Mtx mLastStereoViewMtx = {};
 #endif
 };
 

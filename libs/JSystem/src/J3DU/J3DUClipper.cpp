@@ -34,7 +34,7 @@ void J3DUClipper::calcViewFrustum() {
 
 int J3DUClipper::clip(f32 const (*param_0)[4], Vec param_1, f32 param_2) const {
 #if TARGET_PC
-    if (dusk::vision::is_portal_active()) {
+    if (dusk::vision::is_stereo_active()) {
         return 0;
     }
 #endif
@@ -70,7 +70,7 @@ int J3DUClipper::clip(f32 const (*param_0)[4], Vec param_1, f32 param_2) const {
 
 int J3DUClipper::clip(f32 const (*param_1)[4], Vec* param_2, Vec* param_3) const {
 #if TARGET_PC
-    if (dusk::vision::is_portal_active()) {
+    if (dusk::vision::is_stereo_active()) {
         return 0;
     }
 #endif

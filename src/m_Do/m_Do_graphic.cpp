@@ -2371,8 +2371,14 @@ int mDoGph_Painter() {
                 dKy_setLight_again();
             }
 #endif
+#if TARGET_PC
+            GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+#endif
             GX_DEBUG_GROUP(dComIfGd_drawOpaListSky);
             GX_DEBUG_GROUP(dComIfGd_drawXluListSky);
+#if TARGET_PC
+            GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+#endif
 
             GXSetClipMode(GX_CLIP_ENABLE);
 
@@ -2744,6 +2750,7 @@ int mDoGph_Painter() {
                 cMtx_copy(visionSavedInvViewMtx, camera_p->view.invViewMtx);
                 std::memcpy(camera_p->view.projMtx, visionSavedProjMtx, sizeof(Mtx44));
                 std::memcpy(camera_p->view.projViewMtx, visionSavedProjViewMtx, sizeof(Mtx44));
+                j3dSys.setViewMtx(visionSavedViewMtx);
             }
 #endif
         }

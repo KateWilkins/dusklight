@@ -89,22 +89,30 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
             completion(.failed("Renderer unavailable"))
             return
         }
+
+        // Synchronize with renderFrame() so Left and Right eye textures are always
+        // captured from the exact same completed stereo frame pair.
+        renderLock.lock()
         guard let leftTex = eyeTexture(0) else {
+            renderLock.unlock()
             completion(.failed("Eye texture unavailable"))
             return
         }
         let rightTex: MTLTexture? = spatial ? eyeTexture(1) : nil
         if spatial {
             guard let r = rightTex, r.width == leftTex.width, r.height == leftTex.height else {
+                renderLock.unlock()
                 completion(.failed("Right eye texture unavailable"))
                 return
             }
         }
         guard leftTex.pixelFormat == .rgba16Float, leftTex.width > 0, leftTex.height > 0 else {
+            renderLock.unlock()
             completion(.failed("Unexpected eye texture format"))
             return
         }
         if let r = rightTex, r.pixelFormat != .rgba16Float {
+            renderLock.unlock()
             completion(.failed("Unexpected right eye texture format"))
             return
         }
@@ -115,12 +123,14 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         let byteCount = bytesPerRow * h
 
         guard let leftBuf = device.makeBuffer(length: byteCount, options: .storageModeShared) else {
+            renderLock.unlock()
             completion(.failed("Could not allocate capture buffer"))
             return
         }
         let rightBuf: MTLBuffer?
         if spatial {
             guard let rb = device.makeBuffer(length: byteCount, options: .storageModeShared) else {
+                renderLock.unlock()
                 completion(.failed("Could not allocate stereo capture buffer"))
                 return
             }
@@ -130,6 +140,7 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         }
 
         guard let cmdBuf = captureQueue.makeCommandBuffer() else {
+            renderLock.unlock()
             completion(.failed("Could not create Metal command buffer"))
             return
         }
@@ -139,6 +150,7 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         dusk_vision_bridge_encode_consumer_wait(bridge, Unmanaged.passUnretained(cmdBuf).toOpaque())
 
         guard let blit = cmdBuf.makeBlitCommandEncoder() else {
+            renderLock.unlock()
             completion(.failed("Could not create Metal blit encoder"))
             return
         }
@@ -208,6 +220,7 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
             }
         }
         cmdBuf.commit()
+        renderLock.unlock()
     }
 
     public func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double) {
@@ -230,12 +243,9 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
     }
 
     public func applyMods(_ mods: [ModEntry]) {
-        // Persist enabled mod IDs so Dusklight's mod loader / texture_replacements stays in sync.
-        let enabledIDs = mods.filter(\.enabled).map(\.id)
-        let manifestURL = documentsURL.appendingPathComponent("mods").appendingPathComponent("enabled_mods.json")
-        if let data = try? JSONEncoder().encode(enabledIDs) {
-            try? data.write(to: manifestURL, options: .atomic)
-        }
+        // Dusklight's native ModLoader automatically loads installed mods from Documents/mods/
+        // on launch; there is no separate enabled_mods.json manifest.
+        _ = mods
     }
 
     public func setDiscPath(_ url: URL?) {
@@ -247,9 +257,14 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         }
     }
 
+    public var isStopRequested: Bool {
+        guard let bridge else { return false }
+        return dusk_vision_bridge_is_stop_requested(bridge)
+    }
+
     public func requestQuit() {
         quitCount += 1
-        if let bridge { dusk_vision_bridge_set_paused(bridge, true) }
+        if let bridge { dusk_vision_bridge_request_stop(bridge) }
     }
 
     public func setPortalEyeParams(eye: Int, params: PortalProjectionMath.KooimaPortalEye) {

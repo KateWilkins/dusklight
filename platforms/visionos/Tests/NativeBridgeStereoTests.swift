@@ -185,4 +185,15 @@ final class NativeBridgeStereoTests: XCTestCase {
             )
         }
     }
+
+    func testNativeGuestRequestQuitStopsBridgeAndHaltsRendering() {
+        let guest = NativeDusklightGuest(width: 320, height: 180)
+        XCTAssertFalse(guest.isStopRequested)
+        XCTAssertTrue(guest.renderFrame(timeSeconds: 1.0))
+
+        guest.requestQuit()
+        XCTAssertEqual(guest.quitCount, 1)
+        XCTAssertTrue(guest.isStopRequested)
+        XCTAssertFalse(guest.renderFrame(timeSeconds: 2.0))
+    }
 }

@@ -93,63 +93,79 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
     XCTAssertEqual(std::memcmp(m1.projMtx, baseProj, sizeof(baseProj)), 0);
 }
 
-- (void)testStereoWindowZeroDisparityAtConvergenceAndPhysicalDisparitySign {
+- (void)testStereoWindowStrictBehindTheGlassInvariant {
     float baseView[3][4], baseProj[4][4];
     makeIdentityView(baseView);
-    const float nearZ = 5.0f;
-    const float farZ = 100000.0f;
-    makeGXPerspective(55.0f, 16.0f / 9.0f, nearZ, farZ, baseProj);
 
-    const float convergence = 360.0f;
+    const float nearPlanes[] = {1.0f, 5.0f, 25.0f};
+    const float farZ = 100000.0f;
     dusk::vision::set_stereo_mode(dusk::vision::StereoMode::StereoWindow);
     dusk::vision::set_stereo_depth(0.525f);
-    dusk::vision::set_convergence_distance(convergence);
+    // Even if a caller passes a deep convergence distance, 3D Window must NEVER pop geometry in front of the glass.
+    dusk::vision::set_convergence_distance(360.0f);
 
-    const auto left = dusk::vision::compute_eye_matrices(0, baseView, baseProj);
-    const auto right = dusk::vision::compute_eye_matrices(1, baseView, baseProj);
+    for (float nearZ : nearPlanes) {
+        makeGXPerspective(55.0f, 16.0f / 9.0f, nearZ, farZ, baseProj);
 
-    // 1. Asymmetric shear must be equal and opposite.
-    XCTAssertEqualWithAccuracy(left.projMtx[0][2], -right.projMtx[0][2], 1e-6f);
-    XCTAssertGreaterThan(std::fabs(left.projMtx[0][2]), 1e-4f);
+        const auto left = dusk::vision::compute_eye_matrices(0, baseView, baseProj);
+        const auto right = dusk::vision::compute_eye_matrices(1, baseView, baseProj);
 
-    // 2. Exact zero horizontal and vertical disparity on the convergence plane (z = -convergence).
-    const auto onGlassL = projectPoint(left, 42.0f, -18.0f, -convergence);
-    const auto onGlassR = projectPoint(right, 42.0f, -18.0f, -convergence);
-    XCTAssertEqualWithAccuracy(onGlassL.x, onGlassR.x, 1e-5f, @"Zero disparity required at convergence plane");
-    XCTAssertEqualWithAccuracy(onGlassL.y, onGlassR.y, 1e-5f, @"Zero vertical parallax required");
+        // 1. Asymmetric shear must be equal and opposite.
+        XCTAssertEqualWithAccuracy(left.projMtx[0][2], -right.projMtx[0][2], 1e-6f);
+        XCTAssertGreaterThan(std::fabs(left.projMtx[0][2]), 1e-4f);
 
-    // 3. Disparity sign check (catches swapped / pseudoscopic eyes):
-    // Closer than convergence -> crossed disparity (x_L > x_R).
-    const auto nearObjL = projectPoint(left, 0.0f, 0.0f, -180.0f);
-    const auto nearObjR = projectPoint(right, 0.0f, 0.0f, -180.0f);
-    XCTAssertGreaterThan(nearObjL.x, nearObjR.x + 1e-3f, @"Foreground object closer than convergence must have crossed disparity (x_L > x_R)");
+        // 2. Exact zero horizontal and vertical disparity at the near plane (glass plane).
+        const auto atNearL = projectPoint(left, 2.0f, -1.0f, -nearZ);
+        const auto atNearR = projectPoint(right, 2.0f, -1.0f, -nearZ);
+        XCTAssertEqualWithAccuracy(atNearL.x, atNearR.x, 1e-5f, @"Zero disparity required at near plane");
+        XCTAssertEqualWithAccuracy(atNearL.y, atNearR.y, 1e-5f, @"Zero vertical parallax required");
 
-    // Farther than convergence -> uncrossed disparity (x_L < x_R).
-    const auto farObjL = projectPoint(left, 0.0f, 0.0f, -720.0f);
-    const auto farObjR = projectPoint(right, 0.0f, 0.0f, -720.0f);
-    XCTAssertLessThan(farObjL.x, farObjR.x - 1e-3f, @"Background object farther than convergence must have uncrossed disparity (x_L < x_R)");
+        // 3. Strictly behind-the-glass invariant for EVERY depth from nearZ to farZ:
+        //    x_ndc_right - x_ndc_left >= 0 (never crossed / never popping in front of the glass).
+        const float depths[] = {nearZ, nearZ * 1.5f, nearZ * 2.0f, nearZ * 4.0f, nearZ * 16.0f, 1000.0f, 10000.0f, farZ};
+        float prevDisp = -1.0f;
+        for (float d : depths) {
+            if (d < nearZ) continue;
+            const auto pL = projectPoint(left, 0.0f, 0.0f, -d);
+            const auto pR = projectPoint(right, 0.0f, 0.0f, -d);
+            const float disp = pR.x - pL.x;
+            XCTAssertGreaterThanOrEqual(disp, -1e-5f, @"Depth %.1f popped in front of glass (crossed disparity)", d);
+            XCTAssertEqualWithAccuracy(pL.y, pR.y, 1e-5f, @"Vertical parallax must be zero");
+            XCTAssertLessThanOrEqual(disp, 0.10f, @"Disparity at depth %.1f exceeded comfortable IPD budget", d);
+            if (prevDisp >= 0.0f && d > nearZ) {
+                XCTAssertGreaterThanOrEqual(disp, prevDisp - 1e-5f, @"Disparity must be monotonic with depth");
+            }
+            prevDisp = disp;
+        }
+        // Farther objects must have strictly positive uncrossed disparity.
+        const auto farL = projectPoint(left, 0.0f, 0.0f, -720.0f);
+        const auto farR = projectPoint(right, 0.0f, 0.0f, -720.0f);
+        XCTAssertGreaterThan(farR.x - farL.x, 1e-3f);
 
-    // 4. GX [-1, 0] depth convention preserved (Near = -1, Far = 0).
-    const auto ndcNear = projectPoint(left, 0.0f, 0.0f, -nearZ);
-    const auto ndcFar = projectPoint(left, 0.0f, 0.0f, -farZ);
-    XCTAssertEqualWithAccuracy(ndcNear.z, -1.0f, 1e-4f);
-    XCTAssertEqualWithAccuracy(ndcFar.z, 0.0f, 1e-4f);
+        // 4. GX [-1, 0] depth convention preserved (Near = -1, Far = 0).
+        const auto ndcNear = projectPoint(left, 0.0f, 0.0f, -nearZ);
+        const auto ndcFar = projectPoint(left, 0.0f, 0.0f, -farZ);
+        XCTAssertEqualWithAccuracy(ndcNear.z, -1.0f, 1e-4f);
+        XCTAssertEqualWithAccuracy(ndcFar.z, 0.0f, 1e-4f);
+    }
 }
 
 // MARK: - Direct C++ vision_stereo.cpp 3D Portal (Kooima) tests
 
-- (void)testPortalKooimaMapsCornersUsesGXDepthAndHasCorrectDisparitySign {
+- (void)testPortalKooimaStrictBehindTheGlassInvariant {
     float baseView[3][4], baseProj[4][4];
     makeIdentityView(baseView);
     const float nearZ = 5.0f;
     const float farZ = 100000.0f;
     makeGXPerspective(55.0f, 16.0f / 9.0f, nearZ, farZ, baseProj);
 
-    const float glassDepth = 150.0f;
+    const float ez = 150.0f;
     const float halfW = 82.0f;
     const float halfH = 46.0f;
-    const dusk::vision::PortalEyeParams eyeL{-3.2f, 5.0f, glassDepth, halfW, halfH, glassDepth};
-    const dusk::vision::PortalEyeParams eyeR{ 3.2f, 5.0f, glassDepth, halfW, halfH, glassDepth};
+    // Even if caller passes refDistance = 150.0 (inside the scene), vision_stereo clamps
+    // effectiveRefDist <= nearZ so ALL 3D geometry sits strictly behind the portal glass.
+    const dusk::vision::PortalEyeParams eyeL{-3.2f, 5.0f, ez, halfW, halfH, 150.0f};
+    const dusk::vision::PortalEyeParams eyeR{ 3.2f, 5.0f, ez, halfW, halfH, 150.0f};
 
     dusk::vision::set_stereo_mode(dusk::vision::StereoMode::ImmersivePortal);
     dusk::vision::set_portal_eye_pair(eyeL, eyeR);
@@ -158,7 +174,7 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
     const auto mL = dusk::vision::compute_eye_matrices(0, baseView, baseProj);
     const auto mR = dusk::vision::compute_eye_matrices(1, baseView, baseProj);
 
-    // 1. All 4 portal corners on the glass (z = -glassDepth) map to (+-1, +-1) for BOTH eyes.
+    // 1. All 4 portal corners on the glass (z = -nearZ) map to (+-1, +-1) for BOTH eyes with 0 disparity.
     const float corners[5][4] = {
         {-halfW, -halfH, -1.0f, -1.0f},
         { halfW, -halfH,  1.0f, -1.0f},
@@ -167,30 +183,33 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
         {  0.0f,   0.0f,  0.0f,  0.0f},
     };
     for (int i = 0; i < 5; ++i) {
-        const auto pL = projectPoint(mL, corners[i][0], corners[i][1], -glassDepth);
-        const auto pR = projectPoint(mR, corners[i][0], corners[i][1], -glassDepth);
+        const auto pL = projectPoint(mL, corners[i][0], corners[i][1], -nearZ);
+        const auto pR = projectPoint(mR, corners[i][0], corners[i][1], -nearZ);
         XCTAssertEqualWithAccuracy(pL.x, corners[i][2], 1e-5f);
         XCTAssertEqualWithAccuracy(pL.y, corners[i][3], 1e-5f);
         XCTAssertEqualWithAccuracy(pR.x, corners[i][2], 1e-5f);
         XCTAssertEqualWithAccuracy(pR.y, corners[i][3], 1e-5f);
     }
 
-    // 2. Disparity sign check in Portal mode:
-    // In front of portal glass (z = -75) -> crossed (x_L > x_R).
-    const auto inFrontL = projectPoint(mL, 0.0f, 0.0f, -75.0f);
-    const auto inFrontR = projectPoint(mR, 0.0f, 0.0f, -75.0f);
-    XCTAssertGreaterThan(inFrontL.x, inFrontR.x + 1e-3f);
-
-    // Behind portal glass (z = -400) -> uncrossed (x_L < x_R).
+    // 2. Strictly behind-the-glass invariant for EVERY depth from nearZ to farZ (zero pop-out!):
+    const float depths[] = {nearZ, 10.0f, 50.0f, 75.0f, 150.0f, 400.0f, 2000.0f, 50000.0f};
+    float prevDisp = -1.0f;
+    for (float d : depths) {
+        const auto pL = projectPoint(mL, 0.0f, 0.0f, -d);
+        const auto pR = projectPoint(mR, 0.0f, 0.0f, -d);
+        const float disp = pR.x - pL.x;
+        XCTAssertGreaterThanOrEqual(disp, -1e-5f, @"Portal depth %.1f popped in front of glass", d);
+        if (prevDisp >= 0.0f) {
+            XCTAssertGreaterThanOrEqual(disp, prevDisp - 1e-5f);
+        }
+        prevDisp = disp;
+    }
+    const auto closeL = projectPoint(mL, 0.0f, 0.0f, -75.0f);
+    const auto closeR = projectPoint(mR, 0.0f, 0.0f, -75.0f);
     const auto behindL = projectPoint(mL, 0.0f, 0.0f, -400.0f);
     const auto behindR = projectPoint(mR, 0.0f, 0.0f, -400.0f);
-    XCTAssertLessThan(behindL.x, behindR.x - 1e-3f);
-
-    // 3. GX [-1, 0] depth preserved (Near = -1, Far = 0).
-    const auto ndcNear = projectPoint(mL, 0.0f, 0.0f, -nearZ);
-    const auto ndcFar = projectPoint(mL, 0.0f, 0.0f, -farZ);
-    XCTAssertEqualWithAccuracy(ndcNear.z, -1.0f, 1e-4f);
-    XCTAssertEqualWithAccuracy(ndcFar.z, 0.0f, 1e-4f);
+    XCTAssertGreaterThan(closeR.x - closeL.x, 1e-3f, @"Close-up subject must sit behind portal glass");
+    XCTAssertGreaterThan(behindR.x - behindL.x, closeR.x - closeL.x, @"Farther subject must sit deeper behind glass");
 }
 
 - (void)testLatchPortalEyePairStaysConstantBetweenEye0AndEye1 {
@@ -308,6 +327,21 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
     XCTAssertEqual(aurora::window::vision_write_slot(), 0);
     aurora::window::set_vision_write_slot(-3);
     XCTAssertEqual(aurora::window::vision_write_slot(), 0);
+}
+
+
+- (void)testBridgeRequestStopMarksStoppedAndHaltsRendering {
+    DuskVisionBridgeRef bridge = dusk_vision_bridge_create(nullptr, 320, 180);
+    XCTAssertNotEqual(bridge, nullptr);
+    XCTAssertFalse(dusk_vision_bridge_is_stop_requested(bridge));
+    XCTAssertTrue(dusk_vision_bridge_render_frame(bridge, 1.0));
+
+    dusk_vision_bridge_request_stop(bridge);
+    XCTAssertTrue(dusk_vision_bridge_is_stop_requested(bridge));
+    XCTAssertTrue(dusk_vision_bridge_is_paused(bridge));
+    XCTAssertFalse(dusk_vision_bridge_render_frame(bridge, 2.0));
+
+    dusk_vision_bridge_destroy(bridge);
 }
 
 @end

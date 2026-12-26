@@ -32,6 +32,7 @@
 #include "dusk/interp/material.h"
 #include "dusk/logging.h"
 #include "dusk/version.hpp"
+#include "dusk/vision_stereo.hpp"
 #endif
 
 DUSK_GAME_DATA u8 mDoExt::CurrentHeapAdjustVerbose;
@@ -2790,7 +2791,9 @@ void mDoExt_3DlineMat1_c::draw() {
     }
     GXSetTexCoordScaleManually(GX_TEXCOORD0, 0, 0, 0);
 #if TARGET_PC
-    if (!dusk::interp::is_enabled())
+    if (!dusk::interp::is_enabled() &&
+        (!dusk::vision::is_stereo_active() ||
+         dusk::vision::current_eye() == dusk::vision::eye_count() - 1))
 #endif
     {
         mIsDrawn ^= (u8)1;

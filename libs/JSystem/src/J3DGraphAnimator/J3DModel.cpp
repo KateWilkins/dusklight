@@ -10,6 +10,7 @@
 #include "JSystem/JKernel/JKRHeap.h"
 
 #if TARGET_PC
+#include <cstring>
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/interp/material.h"
 #include "dusk/interp/vertex.h"
@@ -119,6 +120,30 @@ void J3DModel::prepare_presentation_view() {
         presentationBase = replacement;
     }
     MTXConcat(j3dSys.getViewMtx(), presentationBase, mInternalView);
+}
+
+void J3DModel::prepare_stereo_view() {
+    if (getMtxCalcMode() != 0 || getModelData()->checkFlag(0x10) || isCpuSkinningOn()) {
+        return;
+    }
+    MtxP curView = j3dSys.getViewMtx();
+    if (mHasStereoViewMtx && std::memcmp(mLastStereoViewMtx, curView, sizeof(Mtx)) == 0) {
+        return;
+    }
+    std::memcpy(mLastStereoViewMtx, curView, sizeof(Mtx));
+    mHasStereoViewMtx = true;
+
+    mMtxBuffer->calcDrawMtx(0, mBaseScale, mBaseTransformMtx);
+    if (checkFlag(J3DMdlFlag_SkinPosCpu)) {
+        calcNrmMtx();
+        calcBumpMtx();
+    } else if (checkFlag(J3DMdlFlag_SkinNrmCpu)) {
+        calcBBoardMtx();
+    } else {
+        calcNrmMtx();
+        calcBBoardMtx();
+        calcBumpMtx();
+    }
 }
 
 void J3DModel::setAnmMtx(int jointNo, Mtx m) {
@@ -546,6 +571,9 @@ void J3DModel::entry() {
 }
 
 void J3DModel::viewCalc() {
+#if TARGET_PC
+    mHasStereoViewMtx = false;
+#endif
     mMtxBuffer->swapDrawMtx();
     mMtxBuffer->swapNrmMtx();
 

@@ -218,13 +218,45 @@ public final class PlayerModel {
     public var gameRunning: Bool = true
     public var userPaused: Bool = false
 
-    public var dimming: Dimming = .off
-    public var curved: Bool = false
-    public var curveAmount: Double = 0.45
+    public static let dimmingDefaultsKey = "dusklight.dimming"
+    public static let curvedDefaultsKey = "dusklight.curved"
+    public static let curveAmountDefaultsKey = "dusklight.curveAmount"
+    public static let renderModeDefaultsKey = "dusklight.renderMode"
+    public static let lastStereoModeDefaultsKey = "dusklight.lastStereoMode"
+    public static let showFpsDefaultsKey = "dusklight.showFps"
+    public static let portalWorldScaleDefaultsKey = "dusklight.portalWorldScale"
+    public static let portalWidthMetersDefaultsKey = "dusklight.portalWidthMeters"
+    public static let portalHeightOffsetMetersDefaultsKey = "dusklight.portalHeightOffsetMeters"
+    public static let portalDistanceMetersDefaultsKey = "dusklight.portalDistanceMeters"
+
+    public var dimming: Dimming = .off {
+        didSet {
+            guard dimming != oldValue else { return }
+            preferences.set(dimming.rawValue, forKey: Self.dimmingDefaultsKey)
+        }
+    }
+    public var curved: Bool = false {
+        didSet {
+            guard curved != oldValue else { return }
+            preferences.set(curved, forKey: Self.curvedDefaultsKey)
+        }
+    }
+    public var curveAmount: Double = 0.45 {
+        didSet {
+            let clamped = min(max(curveAmount, 0.0), 1.0)
+            if clamped != curveAmount {
+                curveAmount = clamped
+                return
+            }
+            guard curveAmount != oldValue else { return }
+            preferences.set(curveAmount, forKey: Self.curveAmountDefaultsKey)
+        }
+    }
 
     public var renderMode: RenderMode = .window2D {
         didSet {
             if renderMode != oldValue {
+                preferences.set(renderMode.rawValue, forKey: Self.renderModeDefaultsKey)
                 if renderMode.isStereo {
                     lastStereoMode = renderMode
                 }
@@ -233,7 +265,12 @@ public final class PlayerModel {
         }
     }
 
-    public private(set) var lastStereoMode: RenderMode = .stereoWindow
+    public private(set) var lastStereoMode: RenderMode = .stereoWindow {
+        didSet {
+            guard lastStereoMode != oldValue else { return }
+            preferences.set(lastStereoMode.rawValue, forKey: Self.lastStereoModeDefaultsKey)
+        }
+    }
 
     /// Default human eye separation used until the headset's real IPD has been measured.
     public static let defaultIpdMeters: Double = 0.063
@@ -361,7 +398,17 @@ public final class PlayerModel {
     public static let portalGlassDepthDefaultsKey = "dusklight.portalGlassDepthUnits"
 
     /// 3D Portal world scale in metres per TP game unit (0.0015 = diorama, 0.015 = life-size).
-    public var portalWorldScale: Double = 0.0090
+    public var portalWorldScale: Double = 0.0090 {
+        didSet {
+            let clamped = min(max(portalWorldScale, 0.0015), 0.015)
+            if clamped != portalWorldScale {
+                portalWorldScale = clamped
+                return
+            }
+            guard portalWorldScale != oldValue else { return }
+            preferences.set(portalWorldScale, forKey: Self.portalWorldScaleDefaultsKey)
+        }
+    }
 
     /// 3D Portal zero-parallax glass plane depth in TP game units (80...500 u, default 150 u).
     /// Persisted in UserDefaults so subjects behind this depth sit comfortably behind the portal glass.
@@ -378,18 +425,53 @@ public final class PlayerModel {
     }
 
     /// 3D Portal glass width in metres (16:9, height = width * 9/16). Range 0.8...2.8 m.
-    public var portalWidthMeters: Double = 1.60
+    public var portalWidthMeters: Double = 1.60 {
+        didSet {
+            let clamped = min(max(portalWidthMeters, 0.8), 2.8)
+            if clamped != portalWidthMeters {
+                portalWidthMeters = clamped
+                return
+            }
+            guard portalWidthMeters != oldValue else { return }
+            preferences.set(portalWidthMeters, forKey: Self.portalWidthMetersDefaultsKey)
+        }
+    }
     /// 3D Portal vertical offset in metres (world +Y) relative to the locked eye-level anchor. Range -0.8...0.8 m.
-    public var portalHeightOffsetMeters: Double = 0.0
+    public var portalHeightOffsetMeters: Double = 0.0 {
+        didSet {
+            let clamped = min(max(portalHeightOffsetMeters, -0.8), 0.8)
+            if clamped != portalHeightOffsetMeters {
+                portalHeightOffsetMeters = clamped
+                return
+            }
+            guard portalHeightOffsetMeters != oldValue else { return }
+            preferences.set(portalHeightOffsetMeters, forKey: Self.portalHeightOffsetMetersDefaultsKey)
+        }
+    }
     /// 3D Portal distance in metres from the locked anchor along its forward axis. Range 0.8...3.0 m.
-    public var portalDistanceMeters: Double = 1.45
+    public var portalDistanceMeters: Double = 1.45 {
+        didSet {
+            let clamped = min(max(portalDistanceMeters, 0.8), 3.0)
+            if clamped != portalDistanceMeters {
+                portalDistanceMeters = clamped
+                return
+            }
+            guard portalDistanceMeters != oldValue else { return }
+            preferences.set(portalDistanceMeters, forKey: Self.portalDistanceMetersDefaultsKey)
+        }
+    }
 
     public func recenterPortal() {
         portalHeightOffsetMeters = 0.0
         portalRecenterToken += 1
     }
 
-    public var showFps: Bool = true
+    public var showFps: Bool = true {
+        didSet {
+            guard showFps != oldValue else { return }
+            preferences.set(showFps, forKey: Self.showFpsDefaultsKey)
+        }
+    }
     public var fps: Double = 60.0
     public var pictureAspect: Double = 16.0 / 9.0
 
@@ -439,6 +521,7 @@ public final class PlayerModel {
     // MARK: - Face Button Layout
     public static let faceButtonLayoutDefaultsKey = "dusklight.faceButtonLayout"
     private let preferences: UserDefaults
+    private let modsDirectoryURL: URL
 
     /// Persisted in UserDefaults (default .automatic) and pushed to the engine whenever it changes.
     public var faceButtonLayout: FaceButtonLayout = .automatic {
@@ -508,12 +591,40 @@ public final class PlayerModel {
     public init(
         guest: DusklightEngineGuest = MockDusklightGuest(),
         initialMods: [ModEntry]? = nil,
+        modsDirectoryURL: URL? = nil,
         cloudSaveStore: CloudSaveBookmarkStore = CloudSaveBookmarkStore(),
         cloudSaveCoordinator: CloudSaveCoordinator? = nil,
         defaults: UserDefaults = .standard
     ) {
         self.guest = guest
         self.preferences = defaults
+        self.modsDirectoryURL = modsDirectoryURL ?? Self.defaultModsDirectoryURL()
+        if let rawDimming = defaults.string(forKey: Self.dimmingDefaultsKey),
+           let restoredDimming = Dimming(rawValue: rawDimming) {
+            self.dimming = restoredDimming
+        }
+        if defaults.object(forKey: Self.curvedDefaultsKey) != nil {
+            self.curved = defaults.bool(forKey: Self.curvedDefaultsKey)
+        }
+        if let storedCurve = defaults.object(forKey: Self.curveAmountDefaultsKey) as? Double,
+           storedCurve.isFinite {
+            self.curveAmount = min(max(storedCurve, 0.0), 1.0)
+        }
+        if let rawLastStereo = defaults.string(forKey: Self.lastStereoModeDefaultsKey),
+           let restoredLastStereo = RenderMode(rawValue: rawLastStereo),
+           restoredLastStereo.isStereo {
+            self.lastStereoMode = restoredLastStereo
+        }
+        if let rawRenderMode = defaults.string(forKey: Self.renderModeDefaultsKey),
+           let restoredRenderMode = RenderMode(rawValue: rawRenderMode) {
+            self.renderMode = restoredRenderMode
+            if restoredRenderMode.isStereo {
+                self.lastStereoMode = restoredRenderMode
+            }
+        }
+        if defaults.object(forKey: Self.showFpsDefaultsKey) != nil {
+            self.showFps = defaults.bool(forKey: Self.showFpsDefaultsKey)
+        }
         if let stored = defaults.object(forKey: Self.faceButtonLayoutDefaultsKey) as? Int,
            let layout = FaceButtonLayout(rawValue: stored) {
             self.faceButtonLayout = layout
@@ -532,7 +643,23 @@ public final class PlayerModel {
            storedGlass.isFinite {
             self.portalGlassDepthUnits = min(max(storedGlass, 80.0), 500.0)
         }
-        self.mods = initialMods ?? Self.defaultSampleMods()
+        if let storedScale = defaults.object(forKey: Self.portalWorldScaleDefaultsKey) as? Double,
+           storedScale.isFinite {
+            self.portalWorldScale = min(max(storedScale, 0.0015), 0.015)
+        }
+        if let storedWidth = defaults.object(forKey: Self.portalWidthMetersDefaultsKey) as? Double,
+           storedWidth.isFinite {
+            self.portalWidthMeters = min(max(storedWidth, 0.8), 2.8)
+        }
+        if let storedHeight = defaults.object(forKey: Self.portalHeightOffsetMetersDefaultsKey) as? Double,
+           storedHeight.isFinite {
+            self.portalHeightOffsetMeters = min(max(storedHeight, -0.8), 0.8)
+        }
+        if let storedDist = defaults.object(forKey: Self.portalDistanceMetersDefaultsKey) as? Double,
+           storedDist.isFinite {
+            self.portalDistanceMeters = min(max(storedDist, 0.8), 3.0)
+        }
+        self.mods = initialMods ?? Self.discoverInstalledMods(in: self.modsDirectoryURL)
         self.cloudSaveStore = cloudSaveStore
         self.cloudSaveCoordinator = cloudSaveCoordinator ?? CloudSaveCoordinator(store: cloudSaveStore)
         self.cloudSavesEnabled = cloudSaveStore.isEnabled
@@ -776,6 +903,9 @@ public final class PlayerModel {
     }
 
     public func importMod(from url: URL) throws -> ModEntry {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
         let ext = url.pathExtension.lowercased()
         let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
         guard ext == "dusk" || isDir else {
@@ -783,22 +913,36 @@ public final class PlayerModel {
                 NSLocalizedDescriptionKey: "Select a .dusk archive or a mod folder containing mod.json."
             ])
         }
-        let name = url.deletingPathExtension().lastPathComponent
-        let entry = ModEntry(
-            id: "user.\(name.lowercased().replacingOccurrences(of: " ", with: "_"))",
-            name: name,
-            version: "1.0.0",
-            author: "User Imported",
-            description: "Imported from \(url.lastPathComponent)",
-            kind: .texturePack,
-            enabled: true,
-            path: url
-        )
-        mods.removeAll { $0.id == entry.id }
-        mods.insert(entry, at: 0)
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: modsDirectoryURL, withIntermediateDirectories: true)
+        let destURL = modsDirectoryURL.appendingPathComponent(url.lastPathComponent)
+        if url.standardizedFileURL != destURL.standardizedFileURL {
+            if fm.fileExists(atPath: destURL.path) {
+                try fm.removeItem(at: destURL)
+            }
+            try fm.copyItem(at: url, to: destURL)
+        }
+
+        let entry = Self.modEntry(for: destURL)
+        mods = Self.discoverInstalledMods(in: modsDirectoryURL)
         guest.applyMods(mods)
-        statusToast = "Imported mod: \(name)"
+        statusToast = "Imported mod: \(entry.name) (loads on next launch)"
         return entry
+    }
+
+    public func removeMod(id: String) {
+        guard let target = mods.first(where: { $0.id == id }) else { return }
+        if let path = target.path {
+            try? FileManager.default.removeItem(at: path)
+        }
+        mods.removeAll { $0.id == id }
+        guest.applyMods(mods)
+        statusToast = "Removed mod: \(target.name)"
+    }
+
+    public func refreshInstalledMods() {
+        mods = Self.discoverInstalledMods(in: modsDirectoryURL)
     }
 
     public func importDisc(from url: URL) throws -> DiscInfo {
@@ -823,52 +967,54 @@ public final class PlayerModel {
     }
 
     public func quitGame() {
+        mode = .play
+        userPaused = true
         if cloudSavesEnabled && cloudSaveStore.hasBookmark {
             syncCloudSaves(reason: .quit)
         }
         guest.requestQuit()
         gameRunning = false
-        mode = .play
     }
 
-    public static func defaultSampleMods() -> [ModEntry] {
-        [
-            ModEntry(
-                id: "dev.twilitrealm.hd_textures",
-                name: "Twilight Princess HD Textures",
-                version: "1.0.0",
-                author: "Community Pack",
-                description: "Hash-matched Aurora texture replacements (runtime importable).",
-                kind: .texturePack,
-                enabled: true
-            ),
-            ModEntry(
-                id: "dev.twilitrealm.luau",
-                name: "Luau Script Runtime",
-                version: "1.0.0",
-                author: "Twilit Realm",
-                description: "Runtime Luau scripting support for cross-platform mods.",
-                kind: .luauScript,
-                enabled: true
-            ),
-            ModEntry(
-                id: "dev.twilitrealm.ao_mod",
-                name: "Ambient Occlusion (GTAO)",
-                version: "1.0.0",
-                author: "Twilit Realm",
-                description: "Bundled signed code mod (DUSK_HAS_PREPATCH).",
-                kind: .bundledCodeMod,
-                enabled: false
-            ),
-            ModEntry(
-                id: "dev.twilitrealm.cosmetics",
-                name: "Cosmetics",
-                version: "1.0.0",
-                author: "Twilit Realm",
-                description: "Bundled signed tunic & equipment cosmetics.",
-                kind: .bundledCodeMod,
-                enabled: false
-            )
-        ]
+    public static func defaultModsDirectoryURL() -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return docs.appendingPathComponent("mods", isDirectory: true)
+    }
+
+    public static func discoverInstalledMods(in directory: URL) -> [ModEntry] {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        return items
+            .filter { url in
+                let ext = url.pathExtension.lowercased()
+                let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                return ext == "dusk" || isDir
+            }
+            .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+            .map { Self.modEntry(for: $0) }
+    }
+
+    private static func modEntry(for url: URL) -> ModEntry {
+        let name = url.deletingPathExtension().lastPathComponent
+        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        let ext = url.pathExtension.lowercased()
+        let kind: ModKind = (ext == "dusk") ? .assetOverlay : .texturePack
+        return ModEntry(
+            id: "installed.\(url.lastPathComponent.lowercased())",
+            name: name,
+            version: "Installed",
+            author: isDir ? "Mod Folder" : ".dusk Archive",
+            description: "Loaded from Documents/mods/\(url.lastPathComponent)",
+            kind: kind,
+            enabled: true,
+            path: url
+        )
     }
 }

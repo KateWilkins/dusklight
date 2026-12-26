@@ -53,24 +53,9 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.stereoStrength")
                         }
 
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text("Focal Plane")
-                                Spacer()
-                                Text("\(Int(model.convergenceDistance.rounded())) u")
-                                    .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(value: $model.convergenceDistance, in: PlayerModel.convergenceDistanceRange) {
-                                Text("Focal Plane")
-                            } minimumValueLabel: {
-                                Text("Near").font(.footnote).foregroundStyle(.secondary)
-                            } maximumValueLabel: {
-                                Text("Far").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            .labelsHidden()
-                            .accessibilityIdentifier("settings.convergenceDistance")
-                        }
+                        Text("All 3D geometry renders strictly behind the window glass so HUD and speech boxes sit cleanly on the glass.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     } else if model.renderMode == .immersivePortal {
                         VStack(alignment: .leading) {
                             HStack {
@@ -90,24 +75,7 @@ struct SettingsView: View {
                             .labelsHidden()
                             .accessibilityIdentifier("settings.portalWorldScale")
                         }
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text("Portal Glass Depth")
-                                Spacer()
-                                Text("\(Int(model.portalGlassDepthUnits.rounded())) u")
-                                    .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(value: $model.portalGlassDepthUnits, in: 80...500) {
-                                Text("Portal Glass Depth")
-                            } minimumValueLabel: {
-                                Text("Closer").font(.footnote).foregroundStyle(.secondary)
-                            } maximumValueLabel: {
-                                Text("Farther").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            .labelsHidden()
-                            .accessibilityIdentifier("settings.portalGlassDepthUnits")
-                        }
+
                         VStack(alignment: .leading) {
                             HStack {
                                 Text("Portal Size")

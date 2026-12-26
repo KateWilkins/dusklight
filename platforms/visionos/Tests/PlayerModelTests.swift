@@ -76,21 +76,36 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertEqual(guest.spatialScreenshotCount, 1)
     }
 
-    func testModToggleAndImportValidation() throws {
+    func testModDiscoveryImportAndRemovalInTempDir() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("dusklight-mods-test-\(UUID().uuidString)", isDirectory: true)
+        let modsDir = tempRoot.appendingPathComponent("mods", isDirectory: true)
+        let sourcePack = tempRoot.appendingPathComponent("HDPack.dusk")
+        let badFile = tempRoot.appendingPathComponent("not_a_mod.txt")
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+        try Data("dusk-pack".utf8).write(to: sourcePack)
+        try Data("nope".utf8).write(to: badFile)
+
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest, defaults: defaults)
-        let firstId = try XCTUnwrap(model.mods.first?.id)
-        let initial = try XCTUnwrap(model.mods.first?.enabled)
+        let model = PlayerModel(guest: guest, modsDirectoryURL: modsDir, defaults: defaults)
+        XCTAssertTrue(model.mods.isEmpty, "Should never invent fake sample mods when Documents/mods/ is empty")
 
-        model.setModEnabled(id: firstId, enabled: !initial)
-        XCTAssertEqual(model.mods.first?.enabled, !initial)
-        XCTAssertEqual(guest.appliedMods.first?.enabled, !initial)
-
-        let imported = try model.importMod(from: URL(fileURLWithPath: "/tmp/HDPack.dusk"))
+        let imported = try model.importMod(from: sourcePack)
         XCTAssertEqual(imported.name, "HDPack")
-        XCTAssertEqual(model.mods.first?.id, imported.id)
+        XCTAssertEqual(model.mods.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: modsDir.appendingPathComponent("HDPack.dusk").path))
 
-        XCTAssertThrowsError(try model.importMod(from: URL(fileURLWithPath: "/tmp/not_a_mod.txt")))
+        // Fresh PlayerModel discovers the real installed mod on disk.
+        let reloaded = PlayerModel(guest: MockDusklightGuest(), modsDirectoryURL: modsDir, defaults: defaults)
+        XCTAssertEqual(reloaded.mods.map(\.name), ["HDPack"])
+
+        // Removing deletes the file from disk.
+        reloaded.removeMod(id: imported.id)
+        XCTAssertTrue(reloaded.mods.isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: modsDir.appendingPathComponent("HDPack.dusk").path))
+
+        XCTAssertThrowsError(try model.importMod(from: badFile))
     }
 
     func testDiscImportValidation() throws {
@@ -227,5 +242,54 @@ final class PlayerModelTests: XCTestCase {
 
         let reloaded = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
         XCTAssertEqual(reloaded.portalGlassDepthUnits, 500.0, accuracy: 1e-6)
+    }
+
+    func testAllSettingsPersistAcrossSessions() {
+        let guest1 = MockDusklightGuest()
+        let model = PlayerModel(guest: guest1, defaults: defaults)
+
+        model.renderMode = .immersivePortal
+        model.dimming = .dark
+        model.curved = true
+        model.curveAmount = 0.72
+        model.showFps = false
+        model.stereoStrength = 0.65
+        model.portalWorldScale = 0.012
+        model.portalWidthMeters = 2.15
+        model.portalHeightOffsetMeters = -0.25
+        model.portalDistanceMeters = 1.90
+        model.faceButtonLayout = .nintendoLabels
+
+        let guest2 = MockDusklightGuest()
+        let reloaded = PlayerModel(guest: guest2, defaults: defaults)
+
+        XCTAssertEqual(reloaded.renderMode, .immersivePortal)
+        XCTAssertEqual(reloaded.lastStereoMode, .immersivePortal)
+        XCTAssertEqual(reloaded.dimming, .dark)
+        XCTAssertTrue(reloaded.curved)
+        XCTAssertEqual(reloaded.curveAmount, 0.72, accuracy: 1e-6)
+        XCTAssertFalse(reloaded.showFps)
+        XCTAssertEqual(reloaded.stereoStrength, 0.65, accuracy: 1e-6)
+        XCTAssertEqual(reloaded.portalWorldScale, 0.012, accuracy: 1e-6)
+        XCTAssertEqual(reloaded.portalWidthMeters, 2.15, accuracy: 1e-6)
+        XCTAssertEqual(reloaded.portalHeightOffsetMeters, -0.25, accuracy: 1e-6)
+        XCTAssertEqual(reloaded.portalDistanceMeters, 1.90, accuracy: 1e-6)
+        XCTAssertEqual(reloaded.faceButtonLayout, .nintendoLabels)
+        // Restored renderMode must be pushed to the guest during init.
+        XCTAssertEqual(guest2.lastRenderMode, .immersivePortal)
+    }
+
+    func testQuitGameRequestsStopAndResetsState() {
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest, defaults: defaults)
+        model.openSettings()
+        XCTAssertTrue(model.gameRunning)
+        XCTAssertEqual(model.mode, .settings)
+
+        model.quitGame()
+        XCTAssertEqual(guest.quitCount, 1)
+        XCTAssertFalse(model.gameRunning)
+        XCTAssertTrue(model.userPaused)
+        XCTAssertEqual(model.mode, .play)
     }
 }
