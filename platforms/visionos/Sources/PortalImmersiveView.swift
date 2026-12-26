@@ -188,16 +188,7 @@ final class PortalShellRenderer {
                               texture2d<float> leftTex [[texture(0)]],
                               texture2d<float> rightTex [[texture(1)]]) {
         constexpr sampler s(mag_filter::linear, min_filter::linear);
-        float2 uv = in.uv;
-        float edgeX = min(uv.x, 1.0 - uv.x);
-        float edgeY = min(uv.y, 1.0 - uv.y);
-        float border = min(edgeX * 1.777, edgeY);
-        if (border < 0.012) {
-            // Glowing twilight portal glass bezel (premultiplied alpha for .mixed passthrough)
-            float a = 0.95;
-            return float4(float3(0.18, 0.85, 0.82) * a, a);
-        }
-        float4 col = (in.eye == 0) ? leftTex.sample(s, uv) : rightTex.sample(s, uv);
+        float4 col = (in.eye == 0) ? leftTex.sample(s, in.uv) : rightTex.sample(s, in.uv);
         return float4(col.rgb, 1.0);
     }
     """
@@ -460,9 +451,12 @@ final class PortalShellRenderer {
         var viewProj: [simd_float4x4] = [matrix_identity_float4x4, matrix_identity_float4x4]
         let nativeGuest = model.guest as? NativeDusklightGuest
         let worldScale = Float(model.portalWorldScale)
+        let glassDepthUnits = Float(min(max(model.portalGlassDepthUnits, 80.0), 500.0))
         // Live Portal Size slider: width in metres -> half extents, 16:9.
         let halfW = Float(max(0.4, min(model.portalWidthMeters * 0.5, 1.5)))
         let halfH = halfW * (9.0 / 16.0)
+        var kooimaEyes: [PortalProjectionMath.KooimaPortalEye] = []
+        kooimaEyes.reserveCapacity(viewCount)
 
         for i in 0..<viewCount {
             let view = drawable.views[i]
@@ -477,10 +471,16 @@ final class PortalShellRenderer {
                 portalPlacement: portalPlacement,
                 portalHalfWidthMeters: halfW,
                 portalHalfHeightMeters: halfH,
-                glassDepthUnits: 360.0,
+                neutralDistanceMeters: targetDistance,
+                glassDepthUnits: glassDepthUnits,
                 worldScale: worldScale
             )
-            nativeGuest?.setPortalEyeParams(eye: i, params: kooima)
+            kooimaEyes.append(kooima)
+        }
+        if kooimaEyes.count >= 2 {
+            nativeGuest?.setPortalEyePair(left: kooimaEyes[0], right: kooimaEyes[1])
+        } else if let only = kooimaEyes.first {
+            nativeGuest?.setPortalEyePair(left: only, right: only)
         }
 
         nativeGuest?.renderFrame()

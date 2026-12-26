@@ -17,6 +17,9 @@ std::atomic<int> g_currentEye{0};
 std::mutex g_portalMutex;
 bool g_hasPortalEye[2] = {false, false};
 PortalEyeParams g_portalEye[2] = {};
+bool g_hasLatchedPortalEye[2] = {false, false};
+PortalEyeParams g_latchedPortalEye[2] = {};
+bool g_portalPairLatched = false;
 
 std::mutex g_callbackMutex;
 EyeCallback g_onBeginEye = nullptr;
@@ -83,10 +86,38 @@ void set_portal_eye_params(int eye, const PortalEyeParams& params) noexcept {
     g_hasPortalEye[eye] = true;
 }
 
+static bool is_valid_portal_eye(const PortalEyeParams& params) noexcept {
+    return std::isfinite(params.ex) && std::isfinite(params.ey) && std::isfinite(params.ez) &&
+           std::isfinite(params.halfW) && std::isfinite(params.halfH) && std::isfinite(params.refDistance);
+}
+
+void set_portal_eye_pair(const PortalEyeParams& left, const PortalEyeParams& right) noexcept {
+    if (!is_valid_portal_eye(left) || !is_valid_portal_eye(right)) {
+        return;
+    }
+    std::scoped_lock lock(g_portalMutex);
+    g_portalEye[0] = left;
+    g_portalEye[1] = right;
+    g_hasPortalEye[0] = true;
+    g_hasPortalEye[1] = true;
+}
+
+void latch_portal_eye_pair() noexcept {
+    std::scoped_lock lock(g_portalMutex);
+    g_latchedPortalEye[0] = g_portalEye[0];
+    g_latchedPortalEye[1] = g_portalEye[1];
+    g_hasLatchedPortalEye[0] = g_hasPortalEye[0];
+    g_hasLatchedPortalEye[1] = g_hasPortalEye[1];
+    g_portalPairLatched = g_hasLatchedPortalEye[0] && g_hasLatchedPortalEye[1];
+}
+
 void clear_portal_eye_params() noexcept {
     std::scoped_lock lock(g_portalMutex);
     g_hasPortalEye[0] = false;
     g_hasPortalEye[1] = false;
+    g_hasLatchedPortalEye[0] = false;
+    g_hasLatchedPortalEye[1] = false;
+    g_portalPairLatched = false;
 }
 
 EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const float baseProj[4][4]) noexcept {
@@ -104,9 +135,14 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
         bool hasPortal = false;
         {
             std::scoped_lock lock(g_portalMutex);
-            hasPortal = g_hasPortalEye[eye];
-            if (hasPortal) {
-                p = g_portalEye[eye];
+            if (g_portalPairLatched && g_hasLatchedPortalEye[eye]) {
+                hasPortal = true;
+                p = g_latchedPortalEye[eye];
+            } else {
+                hasPortal = g_hasPortalEye[eye];
+                if (hasPortal) {
+                    p = g_portalEye[eye];
+                }
             }
         }
         if (hasPortal) {
@@ -220,6 +256,14 @@ void dusk_vision_stereo_set_convergence(float convergenceUnits) {
 
 void dusk_vision_stereo_set_portal_eye_params(int32_t eye, float ex, float ey, float ez, float halfW, float halfH, float refDistance) {
     dusk::vision::set_portal_eye_params(eye, dusk::vision::PortalEyeParams{ex, ey, ez, halfW, halfH, refDistance});
+}
+
+void dusk_vision_stereo_set_portal_eye_pair(
+    float lEx, float lEy, float lEz, float lHalfW, float lHalfH, float lRefDistance,
+    float rEx, float rEy, float rEz, float rHalfW, float rHalfH, float rRefDistance) {
+    dusk::vision::set_portal_eye_pair(
+        dusk::vision::PortalEyeParams{lEx, lEy, lEz, lHalfW, lHalfH, lRefDistance},
+        dusk::vision::PortalEyeParams{rEx, rEy, rEz, rHalfW, rHalfH, rRefDistance});
 }
 
 void dusk_vision_stereo_clear_portal_eyes(void) {

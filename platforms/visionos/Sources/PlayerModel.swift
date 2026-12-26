@@ -311,8 +311,24 @@ public final class PlayerModel {
         didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance) }
     }
 
+    public static let portalGlassDepthDefaultsKey = "dusklight.portalGlassDepthUnits"
+
     /// 3D Portal world scale in metres per TP game unit (0.0015 = diorama, 0.015 = life-size).
-    public var portalWorldScale: Double = 0.0045
+    public var portalWorldScale: Double = 0.0090
+
+    /// 3D Portal zero-parallax glass plane depth in TP game units (80...500 u, default 150 u).
+    /// Persisted in UserDefaults so subjects behind this depth sit comfortably behind the portal glass.
+    public var portalGlassDepthUnits: Double = 150.0 {
+        didSet {
+            let clamped = min(max(portalGlassDepthUnits, 80.0), 500.0)
+            if clamped != portalGlassDepthUnits {
+                portalGlassDepthUnits = clamped
+                return
+            }
+            guard portalGlassDepthUnits != oldValue else { return }
+            preferences.set(portalGlassDepthUnits, forKey: Self.portalGlassDepthDefaultsKey)
+        }
+    }
 
     /// 3D Portal glass width in metres (16:9, height = width * 9/16). Range 0.8...2.8 m.
     public var portalWidthMeters: Double = 1.60
@@ -451,6 +467,10 @@ public final class PlayerModel {
         if let stored = defaults.object(forKey: Self.faceButtonLayoutDefaultsKey) as? Int,
            let layout = FaceButtonLayout(rawValue: stored) {
             self.faceButtonLayout = layout
+        }
+        if let storedGlass = defaults.object(forKey: Self.portalGlassDepthDefaultsKey) as? Double,
+           storedGlass.isFinite {
+            self.portalGlassDepthUnits = min(max(storedGlass, 80.0), 500.0)
         }
         self.mods = initialMods ?? Self.defaultSampleMods()
         self.cloudSaveStore = cloudSaveStore

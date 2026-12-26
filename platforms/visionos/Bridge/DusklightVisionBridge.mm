@@ -23,6 +23,9 @@ int32_t dusk_vision_stereo_get_mode(void);
 void dusk_vision_stereo_set_depth(float depth);
 void dusk_vision_stereo_set_convergence(float convergenceUnits);
 void dusk_vision_stereo_set_portal_eye_params(int32_t eye, float ex, float ey, float ez, float halfW, float halfH, float refDistance);
+void dusk_vision_stereo_set_portal_eye_pair(
+    float lEx, float lEy, float lEz, float lHalfW, float lHalfH, float lRefDistance,
+    float rEx, float rEy, float rEz, float rHalfW, float rHalfH, float rRefDistance);
 void dusk_vision_stereo_clear_portal_eyes(void);
 
 int dusklight_vision_run(const char* isoPath, const char* userDir);
@@ -807,6 +810,27 @@ void dusk_vision_bridge_set_portal_eye_params(
     }
 #if defined(DUSK_HAS_NATIVE_ENGINE)
     dusk_vision_stereo_set_portal_eye_params(eye, ex, ey, ez, halfW, halfH, refDistance);
+#endif
+}
+
+void dusk_vision_bridge_set_portal_eye_pair(
+    DuskVisionBridgeRef bridge,
+    float lEx, float lEy, float lEz, float lHalfW, float lHalfH, float lRefDistance,
+    float rEx, float rEy, float rEz, float rHalfW, float rHalfH, float rRefDistance
+) {
+    if (!bridge) return;
+    {
+        std::scoped_lock lock(bridge->mutex);
+        bridge->portalEye[0] = DuskVisionBridge::PortalEye{lEx, lEy, lEz, lHalfW, lHalfH, lRefDistance};
+        bridge->portalEye[1] = DuskVisionBridge::PortalEye{rEx, rEy, rEz, rHalfW, rHalfH, rRefDistance};
+        bridge->hasPortalEye[0] = true;
+        bridge->hasPortalEye[1] = true;
+    }
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    dusk_vision_stereo_set_portal_eye_pair(
+        lEx, lEy, lEz, lHalfW, lHalfH, lRefDistance,
+        rEx, rEy, rEz, rHalfW, rHalfH, rRefDistance
+    );
 #endif
 }
 

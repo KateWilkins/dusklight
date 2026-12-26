@@ -300,6 +300,7 @@ void main01(void) {
             aurora_vision_set_write_slot(visionWriteSlot);
         }
       if (!visionSkipIteration) {
+        dusk::vision::latch_portal_eye_pair();
         dusk::vision::begin_eye_pass(0);
         aurora_vision_set_active_eye(0);
 
@@ -320,6 +321,7 @@ void main01(void) {
 
         const auto timing = dusk::game_clock::advance();
         visionSimTicks = timing.separatePresentation ? timing.numSimTicks : 1;
+        float visionInterpStep = 1.0f;
         if (timing.separatePresentation) {
             if (timing.numSimTicks > 0) {
                 dusk::interp::begin_frame(0.0f);
@@ -343,8 +345,8 @@ void main01(void) {
                 }
             }
 
-            const float step = timing.interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f;
-            dusk::interp::begin_presentation(step);
+            visionInterpStep = timing.interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f;
+            dusk::interp::begin_presentation(visionInterpStep);
             fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
             cAPIGph_Painter();
             dusk::interp::end_presentation();
@@ -376,8 +378,7 @@ void main01(void) {
             aurora_vision_set_active_eye(1);
             if (aurora_begin_frame()) {
                 if (timing.separatePresentation) {
-                    const float step = timing.interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f;
-                    dusk::interp::begin_presentation(step);
+                    dusk::interp::begin_presentation(visionInterpStep);
                     fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
                     cAPIGph_Painter();
                     dusk::interp::end_presentation();

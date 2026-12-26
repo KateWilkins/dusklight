@@ -78,37 +78,51 @@ public enum PortalProjectionMath {
         return SIMD3<Float>(eyeLocalPos.x, eyeLocalPos.y, eyeLocalPos.z)
     }
 
+    /// Maximum world-scale slider value (15 mm/TP unit = full life-size 1.0x stereo depth).
+    public static let maxWorldScale: Float = 0.015
+
     /// Computes Kooima off-axis portal eye parameters in Twilight Princess game units.
     ///
-    /// The portal glass is anchored at a fixed game-world depth (`glassDepthUnits`, TP units) in the
-    /// base camera space, so `refDistance` does NOT depend on `worldScale`. The eye's distance from the
-    /// glass in game units is `ez = eyeDistanceMeters / worldScale`, so changing `worldScale` moves the
-    /// virtual eye closer to or further from the glass and scales the world: a point on the glass at
-    /// `z_base = -glassDepthUnits` lands at `z_eye = -ez` (zero disparity on the glass at every scale)
-    /// and projects to `x_ndc = x_base / halfWidth = x_base * worldScale / portalHalfWidthMeters`.
+    /// The portal glass sits at `z_base = -glassDepthUnits` in TP camera space (default 150 u, so
+    /// close-up cutscene subjects like Link at 200-280 u sit naturally behind the glass).
+    ///
+    /// At the viewer's neutral distance (`localMeters.z == neutralDistanceMeters`), the virtual camera
+    /// stays anchored at Twilight Princess's real camera Z (`ez == refDistance`, `zShift == 0`) so
+    /// adjusting `worldScale` never shoves the camera forward through Link or backward through walls.
+    /// Physical leaning forward/back (`localMeters.z - neutralDistanceMeters`) applies a bounded Z shift
+    /// while preserving exact zero disparity on the glass (`z_base = -glassDepthUnits` maps to `z_eye = -ez`).
+    /// `worldScale` smoothly scales eye separation and head parallax from 0.10x (Diorama, 0.0015) to
+    /// 1.00x (Life-size, 0.015) without ever diverging past parallel rays at infinity.
     public static func kooimaPortalEye(
         deviceTransform: simd_float4x4,
         eyeLocal: simd_float4x4,
         portalPlacement: simd_float4x4,
         portalHalfWidthMeters: Float,
         portalHalfHeightMeters: Float,
-        glassDepthUnits: Float = 360.0,
+        neutralDistanceMeters: Float = 1.45,
+        glassDepthUnits: Float = 150.0,
         worldScale: Float
     ) -> KooimaPortalEye {
-        let s = max(worldScale, 0.0005)
+        let glass = max(glassDepthUnits, 10.0)
+        let neutralDist = max(neutralDistanceMeters, 0.2)
+        // Natural framing scale where the physical portal subtends the same FOV in game units.
+        let scaleRef = neutralDist / glass
+        let depthScale = min(max(worldScale / maxWorldScale, 0.05), 1.0)
         let localMeters = portalLocalEyePosition(
             deviceTransform: deviceTransform,
             eyeLocal: eyeLocal,
             portalPlacement: portalPlacement
         )
-        let minEzMeters: Float = 0.05
+        let rawDeltaZ = ((localMeters.z - neutralDist) / scaleRef) * depthScale
+        let clampedDeltaZ = min(max(rawDeltaZ, -0.45 * glass), 0.60 * glass)
+        let ez = max(glass + clampedDeltaZ, 10.0)
         return KooimaPortalEye(
-            ex: localMeters.x / s,
-            ey: localMeters.y / s,
-            ez: max(localMeters.z, minEzMeters) / s,
-            halfWidth: max(portalHalfWidthMeters, 0.05) / s,
-            halfHeight: max(portalHalfHeightMeters, 0.05) / s,
-            refDistance: max(glassDepthUnits, 10.0)
+            ex: (localMeters.x / scaleRef) * depthScale,
+            ey: (localMeters.y / scaleRef) * depthScale,
+            ez: ez,
+            halfWidth: max(portalHalfWidthMeters, 0.05) / scaleRef,
+            halfHeight: max(portalHalfHeightMeters, 0.05) / scaleRef,
+            refDistance: glass
         )
     }
 

@@ -2241,22 +2241,28 @@ int mDoGph_Painter() {
             fapGm_HIO_c::startCpuTimer();
             #endif
 
-            GX_DEBUG_GROUP(dComIfGd_imageDrawShadow, camera_p->view.viewMtx);
-
 #if TARGET_PC
             Mtx visionSavedViewMtx;
+            Mtx visionSavedInvViewMtx;
             Mtx44 visionSavedProjMtx;
+            Mtx44 visionSavedProjViewMtx;
             const bool visionStereoActive = dusk::vision::is_stereo_active();
             const int visionEye = dusk::vision::current_eye();
             if (visionStereoActive) {
                 cMtx_copy(camera_p->view.viewMtx, visionSavedViewMtx);
+                cMtx_copy(camera_p->view.invViewMtx, visionSavedInvViewMtx);
                 std::memcpy(visionSavedProjMtx, camera_p->view.projMtx, sizeof(Mtx44));
+                std::memcpy(visionSavedProjViewMtx, camera_p->view.projViewMtx, sizeof(Mtx44));
                 const auto eyeMats = dusk::vision::compute_eye_matrices(
                     visionEye, visionSavedViewMtx, visionSavedProjMtx);
                 std::memcpy(camera_p->view.viewMtx, eyeMats.viewMtx, sizeof(Mtx));
                 std::memcpy(camera_p->view.projMtx, eyeMats.projMtx, sizeof(Mtx44));
+                cMtx_inverse(camera_p->view.viewMtx, camera_p->view.invViewMtx);
+                cMtx_concatProjView(camera_p->view.projMtx, camera_p->view.viewMtx, camera_p->view.projViewMtx);
             }
 #endif
+
+            GX_DEBUG_GROUP(dComIfGd_imageDrawShadow, camera_p->view.viewMtx);
 
             #if DEBUG
             // "drawing Shadow Texture (Rendering)"
@@ -2293,6 +2299,15 @@ int mDoGph_Painter() {
             // FRAME INTERP NOTE: Call setViewMtx earlier so that it's interpolated in time for draw_info to use it
             j3dSys.setViewMtx(camera_p->view.viewMtx);
             JPADrawInfo draw_info(j3dSys.getViewMtx(), camera_p->view.fovy, camera_p->view.aspect);
+            if (visionStereoActive) {
+                Mtx stereoLightProj = {};
+                stereoLightProj[0][0] = 0.5f * camera_p->view.projMtx[0][0];
+                stereoLightProj[0][2] = 0.5f * camera_p->view.projMtx[0][2] - 0.5f;
+                stereoLightProj[1][1] = -0.5f * camera_p->view.projMtx[1][1];
+                stereoLightProj[1][2] = -0.5f * camera_p->view.projMtx[1][2] - 0.5f;
+                stereoLightProj[2][2] = -1.0f;
+                draw_info.setPrjMtx(stereoLightProj);
+            }
             mDoGph_gInf_c::setWideZoomLightProjection(draw_info.mPrjMtx);
 #else
             JPADrawInfo draw_info(camera_p->view.viewMtx, camera_p->view.fovy, camera_p->view.aspect);
@@ -2719,7 +2734,9 @@ int mDoGph_Painter() {
 #if TARGET_PC
             if (visionStereoActive) {
                 cMtx_copy(visionSavedViewMtx, camera_p->view.viewMtx);
+                cMtx_copy(visionSavedInvViewMtx, camera_p->view.invViewMtx);
                 std::memcpy(camera_p->view.projMtx, visionSavedProjMtx, sizeof(Mtx44));
+                std::memcpy(camera_p->view.projViewMtx, visionSavedProjViewMtx, sizeof(Mtx44));
             }
 #endif
         }

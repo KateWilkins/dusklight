@@ -96,7 +96,8 @@ final class PlayerModelTests: XCTestCase {
 
         XCTAssertEqual(model.stereoDepth, 0.525, accuracy: 1e-6)
         XCTAssertEqual(model.convergenceDistance, 360.0, accuracy: 1e-6)
-        XCTAssertEqual(model.portalWorldScale, 0.0045, accuracy: 1e-6)
+        XCTAssertEqual(model.portalWorldScale, 0.0090, accuracy: 1e-6)
+        XCTAssertEqual(model.portalGlassDepthUnits, 150.0, accuracy: 1e-6)
         XCTAssertEqual(model.portalWidthMeters, 1.60, accuracy: 1e-6)
         XCTAssertEqual(guest.lastStereoDepth, 0.525, accuracy: 1e-6)
         XCTAssertEqual(guest.lastConvergenceDistance, 360.0, accuracy: 1e-6)
@@ -155,5 +156,26 @@ final class PlayerModelTests: XCTestCase {
         model.applyMeasuredIpd(0)
         model.applyMeasuredIpd(-0.06)
         XCTAssertEqual(model.measuredIpdMeters, 0.085, accuracy: 1e-9)
+    }
+
+    func testPortalGlassDepthPersistsAndClamps() {
+        let suiteName = "test.dusklight.portalGlassDepth.(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        XCTAssertEqual(model.portalGlassDepthUnits, 150.0, accuracy: 1e-6)
+
+        model.portalGlassDepthUnits = 220.0
+        XCTAssertEqual(defaults.double(forKey: PlayerModel.portalGlassDepthDefaultsKey), 220.0, accuracy: 1e-6)
+
+        model.portalGlassDepthUnits = 30.0
+        XCTAssertEqual(model.portalGlassDepthUnits, 80.0, accuracy: 1e-6)
+
+        model.portalGlassDepthUnits = 900.0
+        XCTAssertEqual(model.portalGlassDepthUnits, 500.0, accuracy: 1e-6)
+
+        let reloaded = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        XCTAssertEqual(reloaded.portalGlassDepthUnits, 500.0, accuracy: 1e-6)
     }
 }

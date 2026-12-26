@@ -46,16 +46,15 @@ final class NativeBridgeStereoTests: XCTestCase {
         let kL = PortalProjectionMath.kooimaPortalEye(
             deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement,
             portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
-            glassDepthUnits: 360.0, worldScale: 0.01
+            neutralDistanceMeters: 1.45, glassDepthUnits: 150.0, worldScale: 0.015
         )
         let kR = PortalProjectionMath.kooimaPortalEye(
             deviceTransform: headPose, eyeLocal: eyeR, portalPlacement: placement,
             portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
-            glassDepthUnits: 360.0, worldScale: 0.01
+            neutralDistanceMeters: 1.45, glassDepthUnits: 150.0, worldScale: 0.015
         )
 
-        guest.setPortalEyeParams(eye: 0, params: kL)
-        guest.setPortalEyeParams(eye: 1, params: kR)
+        guest.setPortalEyePair(left: kL, right: kR)
         XCTAssertTrue(guest.renderFrame(timeSeconds: 2.0))
 
         let l1 = guest.measureStereoDisparityL1()

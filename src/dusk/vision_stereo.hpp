@@ -49,6 +49,8 @@ int eye_count() noexcept;
 
 // Supply per-eye portal-local coordinates for Kooima off-axis projection (Portal mode).
 void set_portal_eye_params(int eye, const PortalEyeParams& params) noexcept;
+void set_portal_eye_pair(const PortalEyeParams& left, const PortalEyeParams& right) noexcept;
+void latch_portal_eye_pair() noexcept;
 void clear_portal_eye_params() noexcept;
 
 // Compute per-eye view & projection matrices for eye (0 = left, 1 = right)
@@ -71,5 +73,8 @@ int32_t dusk_vision_stereo_get_mode(void);
 void dusk_vision_stereo_set_depth(float depth);
 void dusk_vision_stereo_set_convergence(float convergenceUnits);
 void dusk_vision_stereo_set_portal_eye_params(int32_t eye, float ex, float ey, float ez, float halfW, float halfH, float refDistance);
+void dusk_vision_stereo_set_portal_eye_pair(
+    float lEx, float lEy, float lEz, float lHalfW, float lHalfH, float lRefDistance,
+    float rEx, float rEy, float rEz, float rHalfW, float rHalfH, float rRefDistance);
 void dusk_vision_stereo_clear_portal_eyes(void);
 }

@@ -74,6 +74,24 @@ struct SettingsView: View {
                         }
                         VStack(alignment: .leading) {
                             HStack {
+                                Text("Portal Glass Depth")
+                                Spacer()
+                                Text("\(Int(model.portalGlassDepthUnits.rounded())) u")
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $model.portalGlassDepthUnits, in: 80...500) {
+                                Text("Portal Glass Depth")
+                            } minimumValueLabel: {
+                                Text("Closer").font(.footnote).foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Text("Farther").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.portalGlassDepthUnits")
+                        }
+                        VStack(alignment: .leading) {
+                            HStack {
                                 Text("Portal Size")
                                 Spacer()
                                 Text(String(format: "%.2f m", model.portalWidthMeters))

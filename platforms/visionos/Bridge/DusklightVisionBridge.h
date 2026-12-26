@@ -45,6 +45,11 @@ void dusk_vision_bridge_set_portal_eye_params(
     float halfH,
     float refDistance
 );
+void dusk_vision_bridge_set_portal_eye_pair(
+    DuskVisionBridgeRef bridge,
+    float lEx, float lEy, float lEz, float lHalfW, float lHalfH, float lRefDistance,
+    float rEx, float rEy, float rEz, float rHalfW, float rHalfH, float rRefDistance
+);
 void dusk_vision_bridge_clear_portal_eye_params(DuskVisionBridgeRef bridge);
 
 // Render one frame into the offscreen Left and Right eye Metal textures.

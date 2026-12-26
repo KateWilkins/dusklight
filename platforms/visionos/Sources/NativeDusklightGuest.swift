@@ -133,6 +133,18 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         )
     }
 
+    public func setPortalEyePair(
+        left: PortalProjectionMath.KooimaPortalEye,
+        right: PortalProjectionMath.KooimaPortalEye
+    ) {
+        guard let bridge else { return }
+        dusk_vision_bridge_set_portal_eye_pair(
+            bridge,
+            left.ex, left.ey, left.ez, left.halfWidth, left.halfHeight, left.refDistance,
+            right.ex, right.ey, right.ez, right.halfWidth, right.halfHeight, right.refDistance
+        )
+    }
+
     public func clearPortalEyeParams() {
         guard let bridge else { return }
         dusk_vision_bridge_clear_portal_eye_params(bridge)
