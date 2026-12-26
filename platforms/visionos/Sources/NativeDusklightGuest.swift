@@ -129,14 +129,19 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
             rightBuf = nil
         }
 
-        guard let cmdBuf = captureQueue.makeCommandBuffer(),
-              let blit = cmdBuf.makeBlitCommandEncoder() else {
+        guard let cmdBuf = captureQueue.makeCommandBuffer() else {
             completion(.failed("Could not create Metal command buffer"))
             return
         }
 
         // Wait on the GPU until the latest bridge blit into eyeColor[0/1] finishes.
+        // Must be encoded before any command encoder is created on this command buffer (Metal API rule).
         dusk_vision_bridge_encode_consumer_wait(bridge, Unmanaged.passUnretained(cmdBuf).toOpaque())
+
+        guard let blit = cmdBuf.makeBlitCommandEncoder() else {
+            completion(.failed("Could not create Metal blit encoder"))
+            return
+        }
 
         let size = MTLSize(width: w, height: h, depth: 1)
         let origin = MTLOrigin(x: 0, y: 0, z: 0)

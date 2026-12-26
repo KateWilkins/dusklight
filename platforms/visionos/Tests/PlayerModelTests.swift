@@ -226,7 +226,7 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testPortalGlassDepthPersistsAndClamps() {
-        let suiteName = "test.dusklight.portalGlassDepth.(UUID().uuidString)"
+        let suiteName = "test.dusklight.portalGlassDepth.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
