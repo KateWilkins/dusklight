@@ -347,7 +347,12 @@ void main01(void) {
 
             visionInterpStep = timing.interpolating ? dusk::game_clock::sample_interpolation_step() : 1.0f;
             dusk::interp::begin_presentation(visionInterpStep);
-            fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
+            if (dusk::vision::is_stereo_active()) {
+                fpcDw_Handler((fpcDw_HandlerFuncFunc)fpcM_DrawIterater, (fpcDw_HandlerFunc)fpcM_Draw);
+                dComIfGp_drawSimpleModel();
+            } else {
+                fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
+            }
             cAPIGph_Painter();
             dusk::interp::end_presentation();
         } else {
@@ -361,12 +366,17 @@ void main01(void) {
             dusk::processGameCombos();
 
             // EXECUTE GAME LOGIC & RENDER
-            // This calls mDoGph_Painter -> JFWDisplay -> GX Functions
+            // In mono mode fapGm_Execute calls cAPIGph_Painter; in stereo mode
+            // fapGm_Execute builds Frame N's draw lists once, then both eyes paint Frame N.
             fapGm_Execute();
             dusk::processCameraCommands();
 
             mDoAud_Execute();
             dusk::game_clock::commit_sim_tick();
+
+            if (dusk::vision::is_stereo_active()) {
+                cAPIGph_Painter();
+            }
         }
 
         aurora_end_frame();
@@ -379,12 +389,9 @@ void main01(void) {
             if (aurora_begin_frame()) {
                 if (timing.separatePresentation) {
                     dusk::interp::begin_presentation(visionInterpStep);
-                    fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
                     cAPIGph_Painter();
                     dusk::interp::end_presentation();
                 } else {
-                    fpcDw_Handler((fpcDw_HandlerFuncFunc)fpcM_DrawIterater, (fpcDw_HandlerFunc)fpcM_Draw);
-                    dComIfGp_drawSimpleModel();
                     cAPIGph_Painter();
                 }
                 aurora_end_frame();

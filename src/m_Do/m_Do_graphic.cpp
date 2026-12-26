@@ -2319,8 +2319,9 @@ int mDoGph_Painter() {
                 stereoLightProj[1][2] = -0.5f * camera_p->view.projMtx[1][2] - 0.5f;
                 stereoLightProj[2][2] = -1.0f;
                 draw_info.setPrjMtx(stereoLightProj);
+            } else {
+                mDoGph_gInf_c::setWideZoomLightProjection(draw_info.mPrjMtx);
             }
-            mDoGph_gInf_c::setWideZoomLightProjection(draw_info.mPrjMtx);
 #else
             JPADrawInfo draw_info(camera_p->view.viewMtx, camera_p->view.fovy, camera_p->view.aspect);
 #endif

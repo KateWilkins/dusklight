@@ -269,9 +269,34 @@ public final class PlayerModel {
     /// Bumped by the Retry button so the Play window re-runs the immersive-space sync.
     public private(set) var portalRetryRequests: Int = 0
 
-    /// 3D Window stereo separation, 0...1, derived from the headset IPD so it cannot drift.
+    public static let stereoStrengthDefaultsKey = "dusklight.stereoStrength"
+    public static let stereoStrengthRange: ClosedRange<Double> = 0.10...1.00
+    public static let defaultStereoStrength: Double = 0.30
+
+    public static let convergenceDistanceDefaultsKey = "dusklight.convergenceDistanceUnits"
+    public static let convergenceDistanceRange: ClosedRange<Double> = 100.0...800.0
+    public static let defaultConvergenceDistance: Double = 360.0
+
+    /// SM64-Vision-style comfort scaling (0.10...1.00, default 0.30) applied on top of
+    /// the measured headset IPD so foreground geometry stays comfortable behind dialogue boxes.
+    public var stereoStrength: Double = defaultStereoStrength {
+        didSet {
+            let clamped = min(max(stereoStrength, Self.stereoStrengthRange.lowerBound),
+                              Self.stereoStrengthRange.upperBound)
+            if clamped != stereoStrength {
+                stereoStrength = clamped
+                return
+            }
+            guard stereoStrength != oldValue else { return }
+            preferences.set(stereoStrength, forKey: Self.stereoStrengthDefaultsKey)
+            guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
+        }
+    }
+
+    /// 3D Window stereo separation, 0...1, derived from the measured headset IPD scaled by stereoStrength.
     public var stereoDepth: Double {
-        min(max(measuredIpdMeters / Self.stereoDepthFullScaleMeters, 0.0), 1.0)
+        let ipdDepth = measuredIpdMeters / Self.stereoDepthFullScaleMeters
+        return min(max(ipdDepth * stereoStrength, 0.0), 1.0)
     }
 
     /// Read-only Settings text, e.g. "63.4 mm", "63.0 mm (default)",
@@ -317,9 +342,20 @@ public final class PlayerModel {
         guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
     }
 
-    /// 3D Window convergence plane distance in Twilight Princess game units (~1 unit = 1 cm).
-    public var convergenceDistance: Double = 150.0 {
-        didSet { guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance) }
+    /// 3D Window focal plane (zero-parallax convergence) distance in Twilight Princess game units (~1 unit = 1 cm).
+    /// Defaults to 360 u (near Link's camera distance) so foreground speakers and dialogue boxes sit comfortably.
+    public var convergenceDistance: Double = defaultConvergenceDistance {
+        didSet {
+            let clamped = min(max(convergenceDistance, Self.convergenceDistanceRange.lowerBound),
+                              Self.convergenceDistanceRange.upperBound)
+            if clamped != convergenceDistance {
+                convergenceDistance = clamped
+                return
+            }
+            guard convergenceDistance != oldValue else { return }
+            preferences.set(convergenceDistance, forKey: Self.convergenceDistanceDefaultsKey)
+            guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
+        }
     }
 
     public static let portalGlassDepthDefaultsKey = "dusklight.portalGlassDepthUnits"
@@ -481,6 +517,16 @@ public final class PlayerModel {
         if let stored = defaults.object(forKey: Self.faceButtonLayoutDefaultsKey) as? Int,
            let layout = FaceButtonLayout(rawValue: stored) {
             self.faceButtonLayout = layout
+        }
+        if let storedStrength = defaults.object(forKey: Self.stereoStrengthDefaultsKey) as? Double,
+           storedStrength.isFinite {
+            self.stereoStrength = min(max(storedStrength, Self.stereoStrengthRange.lowerBound),
+                                      Self.stereoStrengthRange.upperBound)
+        }
+        if let storedConvergence = defaults.object(forKey: Self.convergenceDistanceDefaultsKey) as? Double,
+           storedConvergence.isFinite {
+            self.convergenceDistance = min(max(storedConvergence, Self.convergenceDistanceRange.lowerBound),
+                                           Self.convergenceDistanceRange.upperBound)
         }
         if let storedGlass = defaults.object(forKey: Self.portalGlassDepthDefaultsKey) as? Double,
            storedGlass.isFinite {

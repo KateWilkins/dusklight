@@ -31,20 +31,38 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.renderMode")
 
                     if model.renderMode == .stereoWindow {
-                        // Eye separation is the headset's own IPD, measured automatically; no manual slider.
                         LabeledContent("Headset IPD", value: model.headsetIpdDescription)
                             .accessibilityIdentifier("settings.headsetIpd")
 
                         VStack(alignment: .leading) {
                             HStack {
-                                Text("Convergence")
+                                Text("Stereo Strength")
+                                Spacer()
+                                Text("\(Int((model.stereoStrength * 100.0).rounded()))%")
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $model.stereoStrength, in: PlayerModel.stereoStrengthRange) {
+                                Text("Stereo Strength")
+                            } minimumValueLabel: {
+                                Text("Subtle").font(.footnote).foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Text("Full IPD").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("settings.stereoStrength")
+                        }
+
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text("Focal Plane")
                                 Spacer()
                                 Text("\(Int(model.convergenceDistance.rounded())) u")
                                     .font(.footnote.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
-                            Slider(value: $model.convergenceDistance, in: 120...800) {
-                                Text("Convergence")
+                            Slider(value: $model.convergenceDistance, in: PlayerModel.convergenceDistanceRange) {
+                                Text("Focal Plane")
                             } minimumValueLabel: {
                                 Text("Near").font(.footnote).foregroundStyle(.secondary)
                             } maximumValueLabel: {

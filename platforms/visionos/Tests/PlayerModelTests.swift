@@ -91,29 +91,39 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testStereoDefaultsAndConvergencePropagation() {
-        let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let suiteName = "test.dusklight.stereoDefaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        XCTAssertEqual(model.stereoDepth, 0.525, accuracy: 1e-6)
-        XCTAssertEqual(model.convergenceDistance, 150.0, accuracy: 1e-6)
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest, defaults: defaults)
+
+        let expectedDepth = (0.063 / 0.12) * PlayerModel.defaultStereoStrength
+        XCTAssertEqual(model.stereoStrength, 0.30, accuracy: 1e-6)
+        XCTAssertEqual(model.stereoDepth, expectedDepth, accuracy: 1e-6)
+        XCTAssertEqual(model.convergenceDistance, 360.0, accuracy: 1e-6)
         XCTAssertEqual(model.portalWorldScale, 0.0090, accuracy: 1e-6)
         XCTAssertEqual(model.portalGlassDepthUnits, 150.0, accuracy: 1e-6)
         XCTAssertEqual(model.portalWidthMeters, 1.60, accuracy: 1e-6)
-        XCTAssertEqual(guest.lastStereoDepth, 0.525, accuracy: 1e-6)
-        XCTAssertEqual(guest.lastConvergenceDistance, 150.0, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastStereoDepth, expectedDepth, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastConvergenceDistance, 360.0, accuracy: 1e-6)
 
         model.convergenceDistance = 480.0
         XCTAssertEqual(guest.lastConvergenceDistance, 480.0, accuracy: 1e-6)
     }
 
     func testHeadsetIpdDefaultsToHumanScale() {
+        let suiteName = "test.dusklight.headsetIpd.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let model = PlayerModel(guest: guest, defaults: defaults)
 
         XCTAssertEqual(model.measuredIpdMeters, 0.063, accuracy: 1e-9)
         XCTAssertFalse(model.hasMeasuredIpd)
         XCTAssertFalse(model.isProbingIpd)
-        XCTAssertEqual(model.stereoDepth, 0.525, accuracy: 1e-6)
+        XCTAssertEqual(model.stereoDepth, (0.063 / 0.12) * PlayerModel.defaultStereoStrength, accuracy: 1e-6)
         XCTAssertEqual(model.headsetIpdDescription, "63.0 mm (default)")
         XCTAssertFalse(model.needsIpdProbe, "2D Window should not probe")
 
@@ -125,37 +135,94 @@ final class PlayerModelTests: XCTestCase {
     }
 
     func testMeasuredIpdDrivesStereoDepthAndPropagatesToBridge() {
+        let suiteName = "test.dusklight.measuredIpd.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let model = PlayerModel(guest: guest, defaults: defaults)
         model.renderMode = .stereoWindow
 
         model.applyMeasuredIpd(0.0654)
+        let expectedDepth = (0.0654 / 0.12) * PlayerModel.defaultStereoStrength
         XCTAssertTrue(model.hasMeasuredIpd)
         XCTAssertEqual(model.measuredIpdMeters, 0.0654, accuracy: 1e-9)
-        XCTAssertEqual(model.stereoDepth, 0.0654 / 0.12, accuracy: 1e-6)
-        XCTAssertEqual(guest.lastStereoDepth, 0.0654 / 0.12, accuracy: 1e-6)
+        XCTAssertEqual(model.stereoDepth, expectedDepth, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastStereoDepth, expectedDepth, accuracy: 1e-6)
         XCTAssertEqual(guest.lastRenderMode, .stereoWindow)
         XCTAssertEqual(model.headsetIpdDescription, "65.4 mm")
         XCTAssertFalse(model.needsIpdProbe)
     }
 
     func testMeasuredIpdIsClampedToAdultRange() {
+        let suiteName = "test.dusklight.clampedIpd.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
         let guest = MockDusklightGuest()
-        let model = PlayerModel(guest: guest)
+        let model = PlayerModel(guest: guest, defaults: defaults)
 
         model.applyMeasuredIpd(0.030)
         XCTAssertEqual(model.measuredIpdMeters, 0.045, accuracy: 1e-9)
-        XCTAssertEqual(guest.lastStereoDepth, 0.045 / 0.12, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastStereoDepth, (0.045 / 0.12) * PlayerModel.defaultStereoStrength, accuracy: 1e-6)
 
         model.applyMeasuredIpd(0.120)
         XCTAssertEqual(model.measuredIpdMeters, 0.085, accuracy: 1e-9)
-        XCTAssertEqual(guest.lastStereoDepth, 0.085 / 0.12, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastStereoDepth, (0.085 / 0.12) * PlayerModel.defaultStereoStrength, accuracy: 1e-6)
 
         // Invalid readings are ignored and leave the last good value.
         model.applyMeasuredIpd(.nan)
         model.applyMeasuredIpd(0)
         model.applyMeasuredIpd(-0.06)
         XCTAssertEqual(model.measuredIpdMeters, 0.085, accuracy: 1e-9)
+    }
+
+    func testStereoStrengthPersistsClampsAndScalesIpd() {
+        let suiteName = "test.dusklight.stereoStrength.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest, defaults: defaults)
+        model.applyMeasuredIpd(0.064)
+
+        model.stereoStrength = 0.50
+        XCTAssertEqual(model.stereoStrength, 0.50, accuracy: 1e-6)
+        XCTAssertEqual(defaults.double(forKey: PlayerModel.stereoStrengthDefaultsKey), 0.50, accuracy: 1e-6)
+        XCTAssertEqual(model.stereoDepth, (0.064 / 0.12) * 0.50, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastStereoDepth, (0.064 / 0.12) * 0.50, accuracy: 1e-6)
+
+        model.stereoStrength = 0.01
+        XCTAssertEqual(model.stereoStrength, 0.10, accuracy: 1e-6)
+
+        model.stereoStrength = 2.50
+        XCTAssertEqual(model.stereoStrength, 1.00, accuracy: 1e-6)
+
+        let reloaded = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        XCTAssertEqual(reloaded.stereoStrength, 1.00, accuracy: 1e-6)
+    }
+
+    func testFocalPlaneConvergencePersistsClampsAndPropagates() {
+        let suiteName = "test.dusklight.focalPlane.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let guest = MockDusklightGuest()
+        let model = PlayerModel(guest: guest, defaults: defaults)
+        XCTAssertEqual(model.convergenceDistance, 360.0, accuracy: 1e-6)
+
+        model.convergenceDistance = 420.0
+        XCTAssertEqual(defaults.double(forKey: PlayerModel.convergenceDistanceDefaultsKey), 420.0, accuracy: 1e-6)
+        XCTAssertEqual(guest.lastConvergenceDistance, 420.0, accuracy: 1e-6)
+
+        model.convergenceDistance = 40.0
+        XCTAssertEqual(model.convergenceDistance, 100.0, accuracy: 1e-6)
+
+        model.convergenceDistance = 1500.0
+        XCTAssertEqual(model.convergenceDistance, 800.0, accuracy: 1e-6)
+
+        let reloaded = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        XCTAssertEqual(reloaded.convergenceDistance, 800.0, accuracy: 1e-6)
     }
 
     func testPortalGlassDepthPersistsAndClamps() {

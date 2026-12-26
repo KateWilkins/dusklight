@@ -927,6 +927,9 @@ void dMsgScrnHowl_c::drawEffect() {
 
 void dMsgScrnHowl_c::calcMain() {
 #if TARGET_PC
+    if (!dusk::vdt::should_advance_draw_anim()) {
+        return;
+    }
     mSampleAcc += dusk::game_clock::original_frames();
     while (mSampleAcc >= 1.0f) {
         mSampleAcc -= 1.0f;

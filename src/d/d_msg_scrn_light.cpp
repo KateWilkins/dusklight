@@ -206,10 +206,19 @@ void dMsgScrnLight_c::draw(f32* i_anmFrame, f32 i_posX, f32 i_posY, f32 i_scaleX
     }
 
     if (mPlayAnim) {
-        *i_anmFrame += 1.0f IF_DUSK(* dusk::game_clock::original_frames());
+#if TARGET_PC
+        if (dusk::vdt::should_advance_draw_anim()) {
+            *i_anmFrame += 1.0f * dusk::game_clock::original_frames();
+            if (*i_anmFrame >= mpBck->getFrameMax()) {
+                *i_anmFrame = 0.0f;
+            }
+        }
+#else
+        *i_anmFrame += 1.0f;
         if (*i_anmFrame >= mpBck->getFrameMax()) {
             *i_anmFrame = 0.0f;
         }
+#endif
 
         mBckFrame = *i_anmFrame;
         mBpkFrame = *i_anmFrame;
@@ -224,10 +233,19 @@ void dMsgScrnLight_c::draw(f32* i_anmFrame, f32 i_posX, f32 i_posY, f32 i_scaleX
     mpParent_c->setBlackWhite(i_black, i_white);
 
     if (mPlayAnim) {
-        *i_anmFrame += i_anmRate IF_DUSK(* dusk::game_clock::original_frames());
+#if TARGET_PC
+        if (dusk::vdt::should_advance_draw_anim()) {
+            *i_anmFrame += i_anmRate * dusk::game_clock::original_frames();
+            if (*i_anmFrame >= mpBck->getFrameMax()) {
+                *i_anmFrame = 0.0f;
+            }
+        }
+#else
+        *i_anmFrame += i_anmRate;
         if (*i_anmFrame >= mpBck->getFrameMax()) {
             *i_anmFrame = 0.0f;
         }
+#endif
 
         mBckFrame = *i_anmFrame;
         mBpkFrame = *i_anmFrame;

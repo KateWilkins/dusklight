@@ -10,8 +10,8 @@ namespace dusk::vision {
 namespace {
 
 std::atomic<int32_t> g_stereoMode{static_cast<int32_t>(StereoMode::Window2D)};
-std::atomic<float> g_stereoDepth{0.525f};
-std::atomic<float> g_convergenceUnits{150.0f};
+std::atomic<float> g_stereoDepth{0.1575f};
+std::atomic<float> g_convergenceUnits{360.0f};
 std::atomic<int> g_currentEye{0};
 
 std::mutex g_portalMutex;

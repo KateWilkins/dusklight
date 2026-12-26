@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dusk/game_clock.h"
+#include "dusk/vision_stereo.hpp"
 
 #include "JSystem/J2DGraph/J2DAnimation.h"
 #include "JSystem/J2DGraph/J2DPane.h"
@@ -14,6 +15,12 @@
 #include <initializer_list>
 
 namespace dusk::vdt {
+
+// Draw-time UI animations must advance only once per stereo frame (on Eye 0) so
+// left and right eyes render identical dialogue boxes, arrows, glows, and alpha.
+inline bool should_advance_draw_anim() {
+    return !dusk::vision::is_stereo_active() || dusk::vision::current_eye() == 0;
+}
 
 class FrameAnimation {
 public:
@@ -37,6 +44,9 @@ public:
     void finish(f32 frame) { start(frame, frame, 0.0f); }
 
     f32 advance(f32 logicalFrame) {
+        if (!should_advance_draw_anim()) {
+            return mFrame;
+        }
         const f32 frames = game_clock::consume_interval(mTime) / game_clock::kSimPeriod;
         if (!game_clock::g_frameTiming.interpolating ||
             mEpoch != game_clock::g_frameTiming.presentationEpoch)
@@ -72,7 +82,7 @@ inline f32 clamped_fraction(f32 timer, f32 duration) {
 }
 
 inline void advance_looping_frame(f32& frame, f32 speed, f32 max) {
-    if (max <= 0.0f) {
+    if (max <= 0.0f || !should_advance_draw_anim()) {
         return;
     }
     frame += speed * game_clock::original_frames();
@@ -82,7 +92,7 @@ inline void advance_looping_frame(f32& frame, f32 speed, f32 max) {
 }
 
 inline void advance_toward_frame(f32& frame, f32 target, f32 speed) {
-    if (frame == target) {
+    if (frame == target || !should_advance_draw_anim()) {
         return;
     }
     const f32 step = speed * game_clock::original_frames();
@@ -166,6 +176,9 @@ inline void present_shared(f32& frame, f32 target, J2DAnmTransform* anm,
 }
 
 inline void present_addCalc(f32* value, f32 target, f32 scale, f32 maxStep, f32 minStep) {
+    if (!should_advance_draw_anim()) {
+        return;
+    }
     const f32 frames = game_clock::original_frames();
     if (*value == target || frames <= 0.0f) {
         return;
@@ -175,6 +188,9 @@ inline void present_addCalc(f32* value, f32 target, f32 scale, f32 maxStep, f32 
 }
 
 inline void present_addCalc2(f32* value, f32 target, f32 scale, f32 maxStep, f32 snap) {
+    if (!should_advance_draw_anim()) {
+        return;
+    }
     const f32 frames = game_clock::original_frames();
     if (*value == target || frames <= 0.0f) {
         return;

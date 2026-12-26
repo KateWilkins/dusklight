@@ -26,7 +26,7 @@ index 56c7aae..f0ef157 100644
  }
  #endif
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 9430842..8fdffe1 100644
+index 9430842..b3eb34f 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
 @@ -244,7 +244,7 @@ bool begin_frame() noexcept {
@@ -38,16 +38,25 @@ index 9430842..8fdffe1 100644
        webgpu::refresh_surface(true);
        if (!g_surface) {
          return false;
-@@ -291,7 +291,15 @@ void end_frame() noexcept {
+@@ -285,13 +285,23 @@ void end_frame() noexcept {
+   }
+ #endif
+ 
++  const bool visionOffscreen = window::is_vision_offscreen();
++  const int visionEye = window::vision_active_eye();
++  const int visionSlot = window::vision_write_slot();
++
+   gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport,
+-                  imguiDrawData = std::move(imguiDrawData)](
++                  imguiDrawData = std::move(imguiDrawData), visionOffscreen, visionEye, visionSlot](
+                      wgpu::CommandEncoder& encoder, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks) {
      wgpu::Texture currentTexture;
      wgpu::TextureView currentView;
      auto surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::Error;
 -    {
-+    const bool visionOffscreen = window::is_vision_offscreen();
-+    const int visionEye = window::vision_active_eye();
 +    bool visionAccessActive = false;
 +    if (visionOffscreen) {
-+      visionAccessActive = webgpu::begin_vision_eye_access(visionEye, currentTexture, currentView);
++      visionAccessActive = webgpu::begin_vision_eye_access(visionSlot, visionEye, currentTexture, currentView);
 +      if (visionAccessActive) {
 +        surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal;
 +      }
@@ -55,13 +64,13 @@ index 9430842..8fdffe1 100644
        window::SurfaceLock surfaceLock;
        if (window::is_presentable() && g_surface) {
          ZoneScopedN("Acquire texture");
-@@ -374,7 +382,16 @@ void end_frame() noexcept {
+@@ -374,7 +384,16 @@ void end_frame() noexcept {
        g_queue.Submit(1, &buffer);
      }
      webgpu::gpu_prof::after_submit();
 -    if (canPresent && g_surface) {
 +    if (visionOffscreen && visionAccessActive) {
-+      webgpu::end_vision_eye_access(visionEye);
++      webgpu::end_vision_eye_access(visionSlot, visionEye);
 +      gfx::after_present();
 +      static std::atomic<uint64_t> s_visionFrameCounter{0};
 +      const uint64_t fidx = s_visionFrameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -73,7 +82,7 @@ index 9430842..8fdffe1 100644
        ZoneScopedN("Present");
        wgpu::ConvertibleStatus status = wgpu::Status::Error;
        {
-@@ -476,3 +493,33 @@ void aurora_set_resampler(AuroraSampler sampler) {
+@@ -476,3 +495,33 @@ void aurora_set_resampler(AuroraSampler sampler) {
  }
  void aurora_set_timescale(float scale) { aurora::time::set_scale(scale); }
  float aurora_get_timescale() { return aurora::time::scale(); }
@@ -324,7 +333,7 @@ index 07a0ec1..96d9dc4 100644
    ImGuiIO& io = ImGui::GetIO();
    io.DisplayFramebufferScale = framebufferScale;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index b3ae6cd..8075a63 100644
+index b3ae6cd..d5b7998 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -2,6 +2,7 @@
@@ -501,21 +510,20 @@ index b3ae6cd..8075a63 100644
      window::SurfaceLock surfaceLock;
      g_surface.Configure(&surfaceConfiguration);
    }
-@@ -1187,6 +1268,71 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
+@@ -1187,6 +1268,70 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
    gfx::gpu_synchronize();
    resize_swapchain_internal(width, height, nativeWidth, nativeHeight, force);
  }
-+static int vision_slot_for_access() {
-+  int slot = window::vision_write_slot();
++static int normalize_vision_slot(int slot) {
 +  if (slot < 0 || slot >= kVisionSlots || !g_visionEyeMemory[slot][0]) {
 +    slot = 0;
 +  }
 +  return slot;
 +}
 +
-+bool begin_vision_eye_access(int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView) {
++bool begin_vision_eye_access(int slot, int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView) {
 +  const int idx = (eye == 1) ? 1 : 0;
-+  const int slot = vision_slot_for_access();
++  slot = normalize_vision_slot(slot);
 +  if (!g_visionEyeMemory[slot][idx] || !g_visionEyeTexture[slot][idx] || !g_visionEyeView[slot][idx]) {
 +    return false;
 +  }
@@ -531,9 +539,9 @@ index b3ae6cd..8075a63 100644
 +  return true;
 +}
 +
-+void end_vision_eye_access(int eye) {
++void end_vision_eye_access(int slot, int eye) {
 +  const int idx = (eye == 1) ? 1 : 0;
-+  const int slot = vision_slot_for_access();
++  slot = normalize_vision_slot(slot);
 +  if (!g_visionEyeMemory[slot][idx] || !g_visionEyeTexture[slot][idx]) {
 +    return;
 +  }
@@ -574,15 +582,15 @@ index b3ae6cd..8075a63 100644
  
  void aurora_enable_vsync(const bool enabled) {
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
-index a1ce5c0..72f55f1 100644
+index a1ce5c0..a0e1c42 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
 @@ -83,5 +83,9 @@ size_t load_from_cache(void const* key, size_t keySize, void* value, size_t valu
  void store_to_cache(void const* key, size_t keySize, void const* value, size_t valueSize, void* userdata);
  void cache_prune();
  void cache_shutdown();
-+bool begin_vision_eye_access(int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView);
-+void end_vision_eye_access(int eye);
++bool begin_vision_eye_access(int slot, int eye, wgpu::Texture& outTexture, wgpu::TextureView& outView);
++void end_vision_eye_access(int slot, int eye);
 +void set_vision_slot_surface(int slot, int eye, void* surface);
 +bool vision_completion_fence(void** outEvent, uint64_t* outValue);
  

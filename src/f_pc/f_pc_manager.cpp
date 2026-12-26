@@ -23,6 +23,7 @@
 
 #if TARGET_PC
 #include "dusk/game_clock.h"
+#include "dusk/vision_stereo.hpp"
 
 #include "m_Do/m_Do_graphic.h"
 
@@ -77,8 +78,9 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
             }
 #endif
 
-            // The main loop manages painting when simulation and presentation are separated.
-            IF_DUSK_BLOCK(!dusk::game_clock::g_frameTiming.separatePresentation)
+            // The main loop manages painting when simulation and presentation are separated,
+            // or when stereo rendering paints both eyes from Frame N's draw lists.
+            IF_DUSK_BLOCK(!dusk::game_clock::g_frameTiming.separatePresentation && !dusk::vision::is_stereo_active())
             cAPIGph_Painter();
             IF_DUSK_BLOCK_END
 
