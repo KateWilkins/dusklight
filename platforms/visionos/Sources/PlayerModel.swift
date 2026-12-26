@@ -161,7 +161,12 @@ public protocol DusklightEngineGuest: AnyObject {
     func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double)
     func applyMods(_ mods: [ModEntry])
     func applyFaceButtonLayout(_ layout: FaceButtonLayout)
+    var isEngineStopped: Bool { get }
     func requestQuit()
+}
+
+public extension DusklightEngineGuest {
+    var isEngineStopped: Bool { true }
 }
 
 public final class MockDusklightGuest: DusklightEngineGuest {
@@ -207,6 +212,7 @@ public final class MockDusklightGuest: DusklightEngineGuest {
         lastFaceButtonLayout = layout
         faceButtonLayoutApplyCount += 1
     }
+    public var isEngineStopped: Bool = true
     public func requestQuit() { quitCount += 1 }
 }
 
@@ -891,17 +897,6 @@ public final class PlayerModel {
         }
     }
 
-    public func setModEnabled(id: String, enabled: Bool) {
-        guard let idx = mods.firstIndex(where: { $0.id == id }) else { return }
-        mods[idx].enabled = enabled
-        guest.applyMods(mods)
-    }
-
-    public func moveMods(from offsets: IndexSet, to destination: Int) {
-        mods.move(fromOffsets: offsets, toOffset: destination)
-        guest.applyMods(mods)
-    }
-
     public func importMod(from url: URL) throws -> ModEntry {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -969,11 +964,33 @@ public final class PlayerModel {
     public func quitGame() {
         mode = .play
         userPaused = true
-        if cloudSavesEnabled && cloudSaveStore.hasBookmark {
-            syncCloudSaves(reason: .quit)
-        }
         guest.requestQuit()
         gameRunning = false
+    }
+
+    /// Awaits final cloud-save upload and native engine thread exit with bounded timeouts
+    /// before PlayWindow dismisses scenes and terminates the process.
+    @MainActor
+    public func performQuitShutdown(
+        cloudSyncTimeout: TimeInterval = 5.0,
+        engineStopTimeout: TimeInterval = 3.0
+    ) async {
+        if cloudSavesEnabled && cloudSaveStore.hasBookmark {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { @MainActor in
+                    await self.syncCloudSavesNow(reason: .quit, downloadTimeout: cloudSyncTimeout)
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(cloudSyncTimeout))
+                }
+                await group.next()
+                group.cancelAll()
+            }
+        }
+        let deadline = Date().addingTimeInterval(max(0, engineStopTimeout))
+        while !guest.isEngineStopped && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
     }
 
     public static func defaultModsDirectoryURL() -> URL {

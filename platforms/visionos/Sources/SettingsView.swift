@@ -227,8 +227,7 @@ struct SettingsView: View {
                     Button {
                         model.openMods()
                     } label: {
-                        let enabledCount = model.mods.filter(\.enabled).count
-                        LabeledContent("Mods & Textures", value: "\(enabledCount) enabled")
+                        LabeledContent("Mods & Textures", value: "\(model.mods.count) installed")
                     }
                     .accessibilityIdentifier("settings.mods")
                 }

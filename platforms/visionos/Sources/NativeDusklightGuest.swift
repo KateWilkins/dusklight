@@ -15,7 +15,6 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
 
     public let device: MTLDevice?
     private let bridge: DuskVisionBridgeRef?
-    private let captureQueue: MTLCommandQueue?
     private let photoSaver: PhotoLibrarySaving
     private let renderLock = NSLock()
     public var bridgeHandle: DuskVisionBridgeRef? { bridge }
@@ -36,10 +35,8 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         if let dev = device {
             let ptr = Unmanaged.passUnretained(dev).toOpaque()
             self.bridge = dusk_vision_bridge_create(ptr, width, height)
-            self.captureQueue = dev.makeCommandQueue()
         } else {
             self.bridge = nil
-            self.captureQueue = nil
         }
     }
 
@@ -85,7 +82,7 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
 
     public func takeScreenshot(spatial: Bool, completion: @escaping @Sendable (ScreenshotResult) -> Void) {
         screenshotCount += 1
-        guard let bridge, let device, let captureQueue else {
+        guard let bridge, let device else {
             completion(.failed("Renderer unavailable"))
             return
         }
@@ -139,35 +136,24 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
             rightBuf = nil
         }
 
-        guard let cmdBuf = captureQueue.makeCommandBuffer() else {
+        // Encode the screenshot blit onto the bridge's own MTLCommandQueue while holding renderLock.
+        // Because renderFrame() also commits onto bridge->queue under renderLock, Metal guarantees
+        // strict FIFO GPU ordering (prior renderFrame finishes before this read, and this read
+        // finishes before the next renderFrame overwrites eyeColor[0/1]) with zero cross-queue hazard.
+        let leftBufPtr = Unmanaged.passUnretained(leftBuf).toOpaque()
+        let rightBufPtr = rightBuf.map { Unmanaged.passUnretained($0).toOpaque() }
+        guard let rawCmdBuf = dusk_vision_bridge_make_screenshot_command_buffer(
+            bridge,
+            leftBufPtr,
+            rightBufPtr,
+            UInt32(bytesPerRow),
+            UInt32(byteCount)
+        ) else {
             renderLock.unlock()
-            completion(.failed("Could not create Metal command buffer"))
+            completion(.failed("Could not create Metal screenshot command buffer"))
             return
         }
-
-        // Wait on the GPU until the latest bridge blit into eyeColor[0/1] finishes.
-        // Must be encoded before any command encoder is created on this command buffer (Metal API rule).
-        dusk_vision_bridge_encode_consumer_wait(bridge, Unmanaged.passUnretained(cmdBuf).toOpaque())
-
-        guard let blit = cmdBuf.makeBlitCommandEncoder() else {
-            renderLock.unlock()
-            completion(.failed("Could not create Metal blit encoder"))
-            return
-        }
-
-        let size = MTLSize(width: w, height: h, depth: 1)
-        let origin = MTLOrigin(x: 0, y: 0, z: 0)
-        blit.copy(
-            from: leftTex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: origin, sourceSize: size,
-            to: leftBuf, destinationOffset: 0, destinationBytesPerRow: bytesPerRow, destinationBytesPerImage: byteCount
-        )
-        if let rTex = rightTex, let rBuf = rightBuf {
-            blit.copy(
-                from: rTex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: origin, sourceSize: size,
-                to: rBuf, destinationOffset: 0, destinationBytesPerRow: bytesPerRow, destinationBytesPerImage: byteCount
-            )
-        }
-        blit.endEncoding()
+        let cmdBuf = Unmanaged<MTLCommandBuffer>.fromOpaque(rawCmdBuf).takeRetainedValue()
 
         let saver = self.photoSaver
         let fallbackDir = self.documentsURL.appendingPathComponent("Screenshots")
@@ -260,6 +246,11 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
     public var isStopRequested: Bool {
         guard let bridge else { return false }
         return dusk_vision_bridge_is_stop_requested(bridge)
+    }
+
+    public var isEngineStopped: Bool {
+        guard let bridge else { return true }
+        return dusk_vision_bridge_is_engine_stopped(bridge)
     }
 
     public func requestQuit() {

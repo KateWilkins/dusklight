@@ -380,6 +380,7 @@ struct DuskVisionBridge {
     double pairRateWindowStart = 0.0;
     uint64_t pairRateWindowCount = 0;
     std::atomic<bool> nativeEngineStarted{false};
+    std::atomic<bool> nativeEngineExited{false};
     std::atomic<uint64_t> nativeFrameCount{0};
     std::atomic<uint64_t> nativeEyeFrameCount[2] = {{0}, {0}};
     pthread_t nativeThread{};
@@ -666,6 +667,49 @@ void dusk_vision_bridge_encode_consumer_wait(DuskVisionBridgeRef bridge, void* m
     [cmdBuf encodeWaitForEvent:bridge->blitDoneEvent value:v];
 }
 
+void* dusk_vision_bridge_make_screenshot_command_buffer(
+    DuskVisionBridgeRef bridge,
+    void* leftMtlBuffer,
+    void* rightMtlBuffer,
+    uint32_t bytesPerRow,
+    uint32_t byteCount
+) {
+    if (!bridge || !bridge->queue || !bridge->eyeColor[0] || !leftMtlBuffer) return nullptr;
+    id<MTLBuffer> leftBuf = (__bridge id<MTLBuffer>)leftMtlBuffer;
+    id<MTLBuffer> rightBuf = rightMtlBuffer ? (__bridge id<MTLBuffer>)rightMtlBuffer : nil;
+    if (rightBuf && !bridge->eyeColor[1]) return nullptr;
+
+    id<MTLCommandBuffer> cmdBuf = [bridge->queue commandBuffer];
+    if (!cmdBuf) return nullptr;
+    id<MTLBlitCommandEncoder> blit = [cmdBuf blitCommandEncoder];
+    if (!blit) return nullptr;
+
+    const MTLSize size = MTLSizeMake(bridge->width, bridge->height, 1);
+    const MTLOrigin origin = MTLOriginMake(0, 0, 0);
+    [blit copyFromTexture:bridge->eyeColor[0]
+              sourceSlice:0
+              sourceLevel:0
+             sourceOrigin:origin
+               sourceSize:size
+                 toBuffer:leftBuf
+        destinationOffset:0
+   destinationBytesPerRow:bytesPerRow
+ destinationBytesPerImage:byteCount];
+    if (rightBuf) {
+        [blit copyFromTexture:bridge->eyeColor[1]
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:origin
+                   sourceSize:size
+                     toBuffer:rightBuf
+            destinationOffset:0
+       destinationBytesPerRow:bytesPerRow
+     destinationBytesPerImage:byteCount];
+    }
+    [blit endEncoding];
+    return (__bridge_retained void*)cmdBuf;
+}
+
 void dusk_vision_bridge_set_render_mode(DuskVisionBridgeRef bridge, int32_t mode) {
     if (!bridge) return;
     bridge->renderMode.store(mode, std::memory_order_release);
@@ -715,6 +759,14 @@ bool dusk_vision_bridge_is_stop_requested(DuskVisionBridgeRef bridge) {
     return bridge ? bridge->stopRequested.load(std::memory_order_acquire) : false;
 }
 
+bool dusk_vision_bridge_is_engine_stopped(DuskVisionBridgeRef bridge) {
+    if (!bridge) return true;
+    if (!bridge->nativeEngineStarted.load(std::memory_order_acquire)) {
+        return true;
+    }
+    return bridge->nativeEngineExited.load(std::memory_order_acquire);
+}
+
 #if defined(DUSK_HAS_NATIVE_ENGINE)
 struct NativeThreadLaunchArgs {
     DuskVisionBridge* bridge;
@@ -733,10 +785,14 @@ static void onAuroraVisionFrameReady(int eye, uint64_t frameIndex, void* userDat
 
 static void* duskNativeEngineThreadMain(void* arg) {
     std::unique_ptr<NativeThreadLaunchArgs> args(static_cast<NativeThreadLaunchArgs*>(arg));
+    DuskVisionBridge* bridge = args->bridge;
     @autoreleasepool {
         NSLog(@"[DusklightVisionBridge] Starting native Twilight Princess engine with disc: %s", args->isoPath.c_str());
         int rc = dusklight_vision_run(args->isoPath.c_str(), args->userDir.c_str());
         NSLog(@"[DusklightVisionBridge] Native Twilight Princess engine exited with code %d", rc);
+    }
+    if (bridge) {
+        bridge->nativeEngineExited.store(true, std::memory_order_release);
     }
     return nullptr;
 }

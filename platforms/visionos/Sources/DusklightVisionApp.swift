@@ -251,14 +251,13 @@ struct PlayWindow: View {
         .onChange(of: model.gameRunning) { _, running in
             guard !running, !isUITesting else { return }
             Task { @MainActor in
+                await model.performQuitShutdown(cloudSyncTimeout: 5.0, engineStopTimeout: 3.0)
                 if openSpace != .none {
                     await dismissImmersiveSpace()
                     openSpace = .none
                 }
-                // Give the native engine thread time to finish its clean shutdown before tearing down the scene.
-                try? await Task.sleep(for: .milliseconds(350))
                 dismissWindow(id: SceneID.play)
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .milliseconds(50))
                 exit(0)
             }
         }

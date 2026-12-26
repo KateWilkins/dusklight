@@ -31,6 +31,8 @@ bool dusk_vision_bridge_is_paused(DuskVisionBridgeRef bridge);
 // Request clean shutdown of the native Twilight Princess game loop and stop frame rendering.
 void dusk_vision_bridge_request_stop(DuskVisionBridgeRef bridge);
 bool dusk_vision_bridge_is_stop_requested(DuskVisionBridgeRef bridge);
+// True once the native engine thread has exited (or if it was never started).
+bool dusk_vision_bridge_is_engine_stopped(DuskVisionBridgeRef bridge);
 
 // Disc path & native Twilight Princess engine lifecycle
 void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path);
@@ -71,6 +73,17 @@ double dusk_vision_bridge_get_fps(DuskVisionBridgeRef bridge);
 // Encode a GPU-side wait on commandBuffer (id<MTLCommandBuffer>) until the latest blit
 // into the eye textures has finished. Does not block the calling thread.
 void dusk_vision_bridge_encode_consumer_wait(DuskVisionBridgeRef bridge, void* mtlCommandBuffer);
+
+// Encode a blit copy of eyeColor[0] (and eyeColor[1] when rightMtlBuffer != NULL) onto the
+// bridge's own MTLCommandQueue so GPU ordering with render_frame is strictly FIFO (zero cross-queue hazard).
+// Returns a retained (__bridge_retained void*) id<MTLCommandBuffer> that the caller commits.
+void* dusk_vision_bridge_make_screenshot_command_buffer(
+    DuskVisionBridgeRef bridge,
+    void* leftMtlBuffer,
+    void* rightMtlBuffer,
+    uint32_t bytesPerRow,
+    uint32_t byteCount
+);
 
 // Save current rendered frame as PNG (mono or side-by-side stereo).
 bool dusk_vision_bridge_save_screenshot(DuskVisionBridgeRef bridge, const char* filePath, bool spatialSideBySide);

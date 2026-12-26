@@ -137,16 +137,34 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
             }
             prevDisp = disp;
         }
-        // Farther objects must have strictly positive uncrossed disparity.
-        const auto farL = projectPoint(left, 0.0f, 0.0f, -720.0f);
-        const auto farR = projectPoint(right, 0.0f, 0.0f, -720.0f);
-        XCTAssertGreaterThan(farR.x - farL.x, 1e-3f);
+        // Meaningful foreground-to-horizon depth separation (Link at 350 u vs horizon at 10000 u)
+        // ensures 3D Window is NOT crushed into a flat recessed cutout.
+        const auto linkL = projectPoint(left, 0.0f, 0.0f, -350.0f);
+        const auto linkR = projectPoint(right, 0.0f, 0.0f, -350.0f);
+        const auto horizonL = projectPoint(left, 0.0f, 0.0f, -10000.0f);
+        const auto horizonR = projectPoint(right, 0.0f, 0.0f, -10000.0f);
+        const float linkDisp = linkR.x - linkL.x;
+        const float horizonDisp = horizonR.x - horizonL.x;
+        XCTAssertGreaterThan(horizonDisp - linkDisp, 0.01f,
+                             @"3D Window depth separation between Link (350 u) and horizon (10000 u) must be >= 0.01 NDC");
 
         // 4. GX [-1, 0] depth convention preserved (Near = -1, Far = 0).
         const auto ndcNear = projectPoint(left, 0.0f, 0.0f, -nearZ);
         const auto ndcFar = projectPoint(left, 0.0f, 0.0f, -farZ);
         XCTAssertEqualWithAccuracy(ndcNear.z, -1.0f, 1e-4f);
         XCTAssertEqualWithAccuracy(ndcFar.z, 0.0f, 1e-4f);
+
+        // 5. Vertices in front of the glass (z_base > -nearZ, including behind TP's camera)
+        //    must clip strictly outside GX [-1, 0] depth so nothing can ever pop out.
+        const float inFrontZ[] = {0.0f, 50.0f, 100.0f};
+        for (float zBase : inFrontZ) {
+            const auto clipL = projectPoint(left, 0.0f, 0.0f, zBase);
+            const auto clipR = projectPoint(right, 0.0f, 0.0f, zBase);
+            XCTAssertTrue(clipL.z < -1.0f || clipL.z > 0.0f,
+                          @"Left eye vertex at z_base=%.1f must clip outside GX [-1, 0] (got %.4f)", zBase, clipL.z);
+            XCTAssertTrue(clipR.z < -1.0f || clipR.z > 0.0f,
+                          @"Right eye vertex at z_base=%.1f must clip outside GX [-1, 0] (got %.4f)", zBase, clipR.z);
+        }
     }
 }
 
@@ -210,6 +228,23 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
     const auto behindR = projectPoint(mR, 0.0f, 0.0f, -400.0f);
     XCTAssertGreaterThan(closeR.x - closeL.x, 1e-3f, @"Close-up subject must sit behind portal glass");
     XCTAssertGreaterThan(behindR.x - behindL.x, closeR.x - closeL.x, @"Farther subject must sit deeper behind glass");
+
+    // Near clip plane must sit at the portal glass (z_base = -nearZ -> z_ndc = -1.0) so any
+    // geometry in front of the glass or behind TP's camera clips outside GX [-1, 0] depth.
+    const auto portalNearL = projectPoint(mL, 0.0f, 0.0f, -nearZ);
+    const auto portalNearR = projectPoint(mR, 0.0f, 0.0f, -nearZ);
+    XCTAssertEqualWithAccuracy(portalNearL.z, -1.0f, 1e-4f);
+    XCTAssertEqualWithAccuracy(portalNearR.z, -1.0f, 1e-4f);
+
+    const float behindCameraZ[] = {0.0f, 50.0f, 100.0f};
+    for (float zBase : behindCameraZ) {
+        const auto clipL = projectPoint(mL, 0.0f, 0.0f, zBase);
+        const auto clipR = projectPoint(mR, 0.0f, 0.0f, zBase);
+        XCTAssertTrue(clipL.z < -1.0f || clipL.z > 0.0f,
+                      @"Portal left eye vertex at z_base=%.1f must clip outside GX [-1, 0] (got %.4f)", zBase, clipL.z);
+        XCTAssertTrue(clipR.z < -1.0f || clipR.z > 0.0f,
+                      @"Portal right eye vertex at z_base=%.1f must clip outside GX [-1, 0] (got %.4f)", zBase, clipR.z);
+    }
 }
 
 - (void)testLatchPortalEyePairStaysConstantBetweenEye0AndEye1 {
@@ -339,9 +374,19 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
     dusk_vision_bridge_request_stop(bridge);
     XCTAssertTrue(dusk_vision_bridge_is_stop_requested(bridge));
     XCTAssertTrue(dusk_vision_bridge_is_paused(bridge));
+    // Engine was never started in this headless bridge test, so is_engine_stopped reports true immediately.
+    XCTAssertTrue(dusk_vision_bridge_is_engine_stopped(bridge));
     XCTAssertFalse(dusk_vision_bridge_render_frame(bridge, 2.0));
 
     dusk_vision_bridge_destroy(bridge);
+}
+
+- (void)testSkyboxNoZWriteFlagTogglesCleanly {
+    XCTAssertFalse(dusk::vision::is_skybox_no_zwrite());
+    dusk::vision::set_skybox_no_zwrite(true);
+    XCTAssertTrue(dusk::vision::is_skybox_no_zwrite());
+    dusk::vision::set_skybox_no_zwrite(false);
+    XCTAssertFalse(dusk::vision::is_skybox_no_zwrite());
 }
 
 @end

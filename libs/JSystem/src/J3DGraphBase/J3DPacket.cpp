@@ -398,6 +398,11 @@ void J3DShapePacket::draw() {
             mpDisplayListObj->callDL();
         }
 
+#if TARGET_PC
+        if (dusk::vision::is_skybox_no_zwrite()) {
+            GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+        }
+#endif
         mpShape->draw();
     }
 }
@@ -414,6 +419,11 @@ void J3DShapePacket::drawFast() {
             J3DDifferedTexMtx::sTexGenBlock = NULL;
         }
 
+#if TARGET_PC
+        if (dusk::vision::is_skybox_no_zwrite()) {
+            GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+        }
+#endif
         mpShape->drawFast();
     }
 }

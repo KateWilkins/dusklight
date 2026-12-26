@@ -13,6 +13,7 @@ std::atomic<int32_t> g_stereoMode{static_cast<int32_t>(StereoMode::Window2D)};
 std::atomic<float> g_stereoDepth{0.1575f};
 std::atomic<float> g_convergenceUnits{360.0f};
 std::atomic<int> g_currentEye{0};
+std::atomic<bool> g_skyboxNoZWrite{false};
 
 std::mutex g_portalMutex;
 bool g_hasPortalEye[2] = {false, false};
@@ -33,7 +34,9 @@ thread_local float g_activeEyeProjViewMtx[4][4] = {};
 // Full disparity at infinity = 2 * kMaxWindowHalfDisparityNdc = 0.090 NDC (4.5% of screen width,
 // comfortably within human IPD fusion limits on a 1.3-1.6 m window).
 constexpr float kMaxWindowHalfDisparityNdc = 0.045f;
+constexpr float kWindowViewingDistanceUnits = 160.0f;
 constexpr float kFallbackNearPlaneUnits = 5.0f;
+constexpr float kFallbackFarPlaneUnits = 100000.0f;
 constexpr float kMinConvergenceUnits = 80.0f;
 constexpr float kMaxConvergenceUnits = 1200.0f;
 constexpr float kMinPortalEyeZUnits = 5.0f;
@@ -51,6 +54,28 @@ float extract_near_plane(const float baseProj[4][4]) noexcept {
         }
     }
     return kFallbackNearPlaneUnits;
+}
+
+// Extract positive far clip distance from a GameCube/Dolphin C_MTXPerspective matrix:
+//   proj[2][3] / proj[2][2] = (-f * n / (f - n)) / (-n / (f - n)) = f.
+float extract_far_plane(const float baseProj[4][4], float nearDist) noexcept {
+    if (std::isfinite(baseProj[2][2]) && std::isfinite(baseProj[2][3]) && baseProj[2][2] < -1e-7f) {
+        const float f = baseProj[2][3] / baseProj[2][2];
+        if (std::isfinite(f) && f > nearDist + 1.0f) {
+            return f;
+        }
+    }
+    return std::max(kFallbackFarPlaneUnits, nearDist + 1000.0f);
+}
+
+// Write Dolphin/GX [-1, 0] depth projection row 2 (C_MTXPerspective / C_MTXFrustum).
+void write_gx_depth_row(float projMtx[4][4], float nearZ, float farZ) noexcept {
+    const float safeNear = std::max(nearZ, 1e-3f);
+    const float safeFar = std::max(farZ, safeNear + 1.0f);
+    const float invNF = 1.0f / (safeFar - safeNear);
+    projMtx[2][2] = -safeNear * invNF;
+    projMtx[2][3] = -(safeFar * safeNear) * invNF;
+    projMtx[3][2] = -1.0f;
 }
 
 } // namespace
@@ -91,6 +116,14 @@ bool is_portal_active() noexcept {
 
 int eye_count() noexcept {
     return is_stereo_active() ? 2 : 1;
+}
+
+void set_skybox_no_zwrite(bool enabled) noexcept {
+    g_skyboxNoZWrite.store(enabled, std::memory_order_release);
+}
+
+bool is_skybox_no_zwrite() noexcept {
+    return g_skyboxNoZWrite.load(std::memory_order_acquire);
 }
 
 void set_portal_eye_params(int eye, const PortalEyeParams& params) noexcept {
@@ -151,6 +184,7 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
     }
 
     const float nearDist = extract_near_plane(baseProj);
+    const float farDist = extract_far_plane(baseProj, nearDist);
 
     if (mode == StereoMode::ImmersivePortal) {
         PortalEyeParams p{};
@@ -172,46 +206,48 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
             const float halfH = std::max(p.halfH, 1.0f);
             const float ez = std::max(p.ez, kMinPortalEyeZUnits);
 
-            // Strictly behind-the-glass invariant: never allow the portal glass plane to sit
-            // deeper into the scene than the camera's near clip plane (effectiveRefDist <= nearDist).
-            // For any visible vertex (z_view = -d <= -nearDist), d - effectiveRefDist >= 0, so
-            // disparity is strictly uncrossed (behind the glass, zero pop-out).
+            // Strictly behind-the-glass invariant: anchor the portal glass plane at or in front
+            // of TP's near clip plane (effectiveRefDist <= nearDist), and move the projection's
+            // hardware near clip plane to z_eye = -ez (the portal glass plane itself) so any
+            // geometry between the virtual eye and the glass — including walls/cliffs behind TP's
+            // camera — is hardware near-clipped rather than popping in front of the glass.
             const float effectiveRefDist = std::min(p.refDistance, nearDist);
+            const float zShift = ez - effectiveRefDist;
             out.viewMtx[0][3] = baseView[0][3] - p.ex;
             out.viewMtx[1][3] = baseView[1][3] - p.ey;
-            out.viewMtx[2][3] = baseView[2][3] - (ez - effectiveRefDist);
+            out.viewMtx[2][3] = baseView[2][3] - zShift;
 
-            // Pure 6-parameter Kooima off-axis frustum for the portal rectangle
-            // [-halfW - ex, +halfW - ex] x [-halfH - ey, +halfH - ey] at distance ez,
-            // formatted in GX [-1, 0] depth (preserving TP's exact near/far planes in row 2
-            // so Aurora's UseReversedZ negation yields [+1, 0] reversed-Z and all 5 GXSetProjection
-            // calls in m_Do_graphic.cpp preserve the frustum cleanly).
+            const float portalFar = std::max(ez + 10.0f, farDist + std::max(0.0f, zShift));
             std::memset(out.projMtx, 0, sizeof(out.projMtx));
             out.projMtx[0][0] = ez / halfW;
             out.projMtx[0][2] = -p.ex / halfW;
             out.projMtx[1][1] = ez / halfH;
             out.projMtx[1][2] = -p.ey / halfH;
-            out.projMtx[2][2] = baseProj[2][2];
-            out.projMtx[2][3] = baseProj[2][3];
-            out.projMtx[3][2] = -1.0f;
+            write_gx_depth_row(out.projMtx, ez, portalFar);
             return out;
         }
     }
 
-    // Strict behind-the-glass off-axis stereo frustum for 3D Window (Per-Eye) mode:
-    // Anchor zero-parallax at the camera's near clip plane (zeroParallaxDist = nearDist) so
-    // every visible vertex (z_v = -d <= -nearDist) satisfies:
-    //   x_ndc_right - x_ndc_left = 2 * halfDispNdc * (1 - nearDist / d) >= 0.
-    // All 3D geometry sits strictly behind the window glass (zero pop-out), while 2D HUD and
-    // dialogue boxes sit cleanly on the glass at 0 px disparity with zero occlusion conflict.
+    // Strict behind-the-glass virtual-window stereo frustum for 3D Window (Per-Eye) mode:
+    // Pull the virtual eye back by viewing distance D (so z_base = -nearDist sits on the
+    // window glass at z_eye = -D), set the GX hardware near clip plane to D so nothing in
+    // front of the glass can render, and anchor zero-parallax at z_eye = -D:
+    //   x_ndc_right - x_ndc_left = 2 * halfDispNdc * (1 - D / (d + D - nearDist)) >= 0
+    // This preserves rich foreground-to-horizon depth separation (~30% of disparity budget
+    // between Link at 350 u and horizon at 10000 u) with zero pop-out and zero HUD conflict.
     const float depth = get_stereo_depth();
     const float focalX = baseProj[0][0];
     if (depth > 0.0f && std::isfinite(focalX) && std::abs(focalX) > 1e-5f) {
+        const float viewDist = std::max(kWindowViewingDistanceUnits, nearDist);
+        const float zShift = viewDist - nearDist;
         const float eyeSign = (eye == 0) ? 1.0f : -1.0f;
         const float halfDispNdc = kMaxWindowHalfDisparityNdc * depth;
-        const float halfIpd = (halfDispNdc * nearDist) / std::abs(focalX);
+        const float halfIpd = (halfDispNdc * viewDist) / std::abs(focalX);
+
         out.viewMtx[0][3] += eyeSign * halfIpd;
-        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / nearDist;
+        out.viewMtx[2][3] -= zShift;
+        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / viewDist;
+        write_gx_depth_row(out.projMtx, viewDist, farDist + zShift);
     }
 
     return out;

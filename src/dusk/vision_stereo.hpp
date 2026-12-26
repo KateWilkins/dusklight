@@ -47,6 +47,10 @@ bool is_portal_active() noexcept;
 // Number of eyes to render for the current frame (1 for 2D, 2 for stereo/portal).
 int eye_count() noexcept;
 
+// Force GX Z-compare and Z-write disabled across all J3D skybox draws (including cached display lists).
+void set_skybox_no_zwrite(bool enabled) noexcept;
+bool is_skybox_no_zwrite() noexcept;
+
 // Supply per-eye portal-local coordinates for Kooima off-axis projection (Portal mode).
 void set_portal_eye_params(int eye, const PortalEyeParams& params) noexcept;
 void set_portal_eye_pair(const PortalEyeParams& left, const PortalEyeParams& right) noexcept;

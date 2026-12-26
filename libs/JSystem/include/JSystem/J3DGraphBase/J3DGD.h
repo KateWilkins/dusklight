@@ -3,6 +3,9 @@
 
 #include <gx.h>
 #include <gd.h>
+#if defined(TARGET_PC) && defined(__cplusplus)
+#include "dusk/vision_stereo.hpp"
+#endif
 
 inline void J3DGDWrite_u8(u8 data) {
     __GDWrite(data);
@@ -137,6 +140,13 @@ inline void J3DGDSetBlendMode(GXBlendMode mode, GXBlendFactor srcFactor, GXBlend
 }
 
 inline void J3DGDSetZMode(u8 compareEnable, GXCompare func, u8 writeEnable) {
+#if defined(TARGET_PC) && defined(__cplusplus)
+    if (dusk::vision::is_skybox_no_zwrite()) {
+        compareEnable = GX_FALSE;
+        func = GX_ALWAYS;
+        writeEnable = GX_FALSE;
+    }
+#endif
     J3DGDWriteBPCmd(compareEnable | func << 1 | writeEnable << 4 | 0x40 << 24);
 }
 

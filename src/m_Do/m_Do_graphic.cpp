@@ -2372,11 +2372,13 @@ int mDoGph_Painter() {
             }
 #endif
 #if TARGET_PC
+            dusk::vision::set_skybox_no_zwrite(true);
             GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
 #endif
             GX_DEBUG_GROUP(dComIfGd_drawOpaListSky);
             GX_DEBUG_GROUP(dComIfGd_drawXluListSky);
 #if TARGET_PC
+            dusk::vision::set_skybox_no_zwrite(false);
             GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 #endif
 

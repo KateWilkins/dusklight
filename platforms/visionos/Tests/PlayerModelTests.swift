@@ -292,4 +292,23 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertTrue(model.userPaused)
         XCTAssertEqual(model.mode, .play)
     }
+
+    @MainActor
+    func testPerformQuitShutdownAwaitsEngineStop() async {
+        let guest = MockDusklightGuest()
+        guest.isEngineStopped = false
+        let model = PlayerModel(guest: guest, defaults: defaults)
+
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            guest.isEngineStopped = true
+        }
+
+        let start = Date()
+        await model.performQuitShutdown(cloudSyncTimeout: 1.0, engineStopTimeout: 1.0)
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertTrue(guest.isEngineStopped)
+        XCTAssertGreaterThanOrEqual(elapsed, 0.05)
+        XCTAssertLessThan(elapsed, 0.8)
+    }
 }
