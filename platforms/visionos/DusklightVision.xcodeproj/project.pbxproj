@@ -22,12 +22,14 @@
 		8F4A7DC124DFDED7B05CE5B3 /* CurvedScreenGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12BD961567F24289A793FC01 /* CurvedScreenGeometryTests.swift */; };
 		8FB7F12DAB3DB56AA145330F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B7E7C5475B69ADD4D1B5910 /* SettingsView.swift */; };
 		9004F9060BBF79E41E849B32 /* PortalProjectionMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E205B1EECEABAA581F868C /* PortalProjectionMath.swift */; };
+		A6F97A164024B1D07E9203A6 /* SpatialPhotoCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83DEB7882355F0A319FD3D3 /* SpatialPhotoCapture.swift */; };
 		C85671345AA111C20E8F5D40 /* ModeOrnament.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1480397BB86479B92B9A8B8F /* ModeOrnament.swift */; };
 		CC2B6178398C68E65B4AAECF /* DusklightVisionBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 8D318E5C53699F2162B9B44D /* DusklightVisionBridge.mm */; };
 		D3F617EEF3F2D8A994C2EE98 /* res in Resources */ = {isa = PBXBuildFile; fileRef = 3D230D691DD379B963C176CE /* res */; };
 		DBC5686D4029F034EBD25DB0 /* DiscSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223828FCCAA6F4C01319A20F /* DiscSetupView.swift */; };
 		DEA8CE418B2345412A3067DC /* PlayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A502B1E1344094F762C1BD2F /* PlayerModel.swift */; };
 		EA9C9175DDB518BA478AD237 /* FaceButtonLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA57C4C93E9C935496B5000 /* FaceButtonLayoutTests.swift */; };
+		EBB74300EE01E5987C1DEB04 /* SpatialPhotoCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBA54DAD846651C3880413BE /* SpatialPhotoCaptureTests.swift */; };
 		EBCDE875A708B039FAE665E7 /* PlayerModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C23F2482BAAF96C4370DB25 /* PlayerModelTests.swift */; };
 		EF2AA5E5C8D6EDC3B1E847E2 /* ModsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E8921AC4F95F66F86DA9A1 /* ModsView.swift */; };
 /* End PBXBuildFile section */
@@ -73,6 +75,8 @@
 		CC18BCAE931939DB15B94821 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CE64C8ED7EADC9463EA212A5 /* DusklightVisionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DusklightVisionApp.swift; sourceTree = "<group>"; };
 		D58F23903EEE80B390E9E195 /* CurvedScreenGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurvedScreenGeometry.swift; sourceTree = "<group>"; };
+		D83DEB7882355F0A319FD3D3 /* SpatialPhotoCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialPhotoCapture.swift; sourceTree = "<group>"; };
+		DBA54DAD846651C3880413BE /* SpatialPhotoCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialPhotoCaptureTests.swift; sourceTree = "<group>"; };
 		DDC1A08EE4B4ECB36063F8E1 /* DusklightVisionBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DusklightVisionBridge.h; sourceTree = "<group>"; };
 		EADED93EDCFE94A4E176CC9A /* DusklightVisionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DusklightVisionUITests.swift; sourceTree = "<group>"; };
 		F38584C4FC84CD6A2DEAB21A /* DusklightVisionTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DusklightVisionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -126,6 +130,7 @@
 				A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */,
 				38E205B1EECEABAA581F868C /* PortalProjectionMath.swift */,
 				3B7E7C5475B69ADD4D1B5910 /* SettingsView.swift */,
+				D83DEB7882355F0A319FD3D3 /* SpatialPhotoCapture.swift */,
 				4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */,
 				0FEBFC967C4D3BE83B9DF005 /* WindowLayout.swift */,
 			);
@@ -159,6 +164,7 @@
 				F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */,
 				0C23F2482BAAF96C4370DB25 /* PlayerModelTests.swift */,
 				291164CCE524CDDDFF9A7F2A /* PortalProjectionMathTests.swift */,
+				DBA54DAD846651C3880413BE /* SpatialPhotoCaptureTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -285,6 +291,7 @@
 				4719655890E2F4AB5EB1B5E3 /* NativeBridgeStereoTests.swift in Sources */,
 				EBCDE875A708B039FAE665E7 /* PlayerModelTests.swift in Sources */,
 				0BA6E6B513FE31CDB36D1F03 /* PortalProjectionMathTests.swift in Sources */,
+				EBB74300EE01E5987C1DEB04 /* SpatialPhotoCaptureTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -312,6 +319,7 @@
 				2958924990CB9E7F7D06BBB5 /* PortalImmersiveView.swift in Sources */,
 				9004F9060BBF79E41E849B32 /* PortalProjectionMath.swift in Sources */,
 				8FB7F12DAB3DB56AA145330F /* SettingsView.swift in Sources */,
+				A6F97A164024B1D07E9203A6 /* SpatialPhotoCapture.swift in Sources */,
 				024436CDF1F4FF4E73FD1C29 /* StereoScreenView.swift in Sources */,
 				5B8CF35E934AB37882302E71 /* WindowLayout.swift in Sources */,
 			);

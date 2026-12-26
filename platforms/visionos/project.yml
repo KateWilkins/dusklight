@@ -32,6 +32,13 @@ targets:
         buildPhase: resources
     info:
       path: Config/Info.plist
+      properties:
+        NSPhotoLibraryAddUsageDescription: "Dusklight saves screenshots and 3D Spatial Photos to your Photos library."
+        NSWorldSensingUsageDescription: "Dusklight uses head pose tracking to render the 3D Portal with live parallax."
+        UIApplicationSceneManifest:
+          UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.trantor.dusklight.vision

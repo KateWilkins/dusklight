@@ -18,6 +18,8 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Dusklight saves screenshots and 3D Spatial Photos to your Photos library.</string>
 	<key>NSWorldSensingUsageDescription</key>
 	<string>Dusklight uses head pose tracking to render the 3D Portal with live parallax.</string>
 	<key>UIApplicationSceneManifest</key>

@@ -443,6 +443,14 @@ private struct PortalActivePlaceholder: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("portal.status")
                 }
+                if let toast = model.statusToast {
+                    Text(toast)
+                        .font(.caption)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(.thinMaterial, in: Capsule())
+                        .accessibilityIdentifier("portal.toast")
+                }
                 if model.renderMode != .immersivePortal {
                     HStack(spacing: 10) {
                         ProgressView()

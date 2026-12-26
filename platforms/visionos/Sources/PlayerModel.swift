@@ -157,6 +157,7 @@ public protocol DusklightEngineGuest: AnyObject {
     func pause()
     func resume()
     func takeScreenshot(spatial: Bool)
+    func takeScreenshot(spatial: Bool, completion: @escaping @Sendable (ScreenshotResult) -> Void)
     func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double)
     func applyMods(_ mods: [ModEntry])
     func applyFaceButtonLayout(_ layout: FaceButtonLayout)
@@ -180,9 +181,19 @@ public final class MockDusklightGuest: DusklightEngineGuest {
 
     public func pause() { pauseCount += 1 }
     public func resume() { resumeCount += 1 }
+    public var nextScreenshotResult: ScreenshotResult?
+    public private(set) var lastScreenshotResult: ScreenshotResult?
+
     public func takeScreenshot(spatial: Bool) {
+        takeScreenshot(spatial: spatial) { _ in }
+    }
+
+    public func takeScreenshot(spatial: Bool, completion: @escaping @Sendable (ScreenshotResult) -> Void) {
         screenshotCount += 1
         if spatial { spatialScreenshotCount += 1 }
+        let result = nextScreenshotResult ?? .savedToPhotos(spatial: spatial)
+        lastScreenshotResult = result
+        completion(result)
     }
     public func applyRenderMode(_ mode: RenderMode, stereoDepth: Double, convergenceDistance: Double) {
         lastRenderMode = mode
@@ -349,6 +360,9 @@ public final class PlayerModel {
     public var discInfo: DiscInfo?
     public var mods: [ModEntry]
     public var statusToast: String?
+    public var playShutterSound: () -> Void = { playVisionShutterSound() }
+    private var screenshotToastToken: UInt64 = 0
+    private var toastDismissTask: Task<Void, Never>?
 
     public var stereoEnabled: Bool {
         get { renderMode.isStereo }
@@ -501,8 +515,30 @@ public final class PlayerModel {
     }
 
     public func takeScreenshot() {
-        guest.takeScreenshot(spatial: stereoEnabled)
-        statusToast = stereoEnabled ? "Saved Spatial Photo" : "Saved 2D Screenshot"
+        let spatial = stereoEnabled
+        playShutterSound()
+        screenshotToastToken &+= 1
+        let token = screenshotToastToken
+        toastDismissTask?.cancel()
+        statusToast = spatial ? "Saving Spatial Photo…" : "Saving Screenshot…"
+
+        guest.takeScreenshot(spatial: spatial) { [weak self] result in
+            let apply = {
+                guard let self, self.screenshotToastToken == token else { return }
+                self.statusToast = result.toastMessage
+                self.toastDismissTask?.cancel()
+                self.toastDismissTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 3_500_000_000)
+                    guard let self, self.screenshotToastToken == token else { return }
+                    self.statusToast = nil
+                }
+            }
+            if Thread.isMainThread {
+                apply()
+            } else {
+                DispatchQueue.main.async(execute: apply)
+            }
+        }
     }
 
     public func openSettings() {
