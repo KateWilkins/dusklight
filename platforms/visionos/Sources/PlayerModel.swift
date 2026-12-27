@@ -7,8 +7,6 @@ public enum SceneID {
     public static let portal = "portal"
     /// One-frame mixed ImmersiveSpace used only to read the headset's real IPD.
     public static let ipdProbe = "ipd-probe"
-    /// Flat window hosting Settings, Mods and Disc Setup, and the Files picker in front of them.
-    public static let settings = "settings"
 }
 
 public enum PlayMode: String, Equatable, Sendable, Identifiable {

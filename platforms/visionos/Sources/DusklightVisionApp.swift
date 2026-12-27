@@ -90,18 +90,6 @@ struct DusklightVisionApp: App {
         }
         .defaultSize(width: 1280, height: 720)
 
-        // Flat window hosting Settings, Mods and Disc Setup, with the system Files picker
-        // (mod, disc, cloud-save folder) presented from it. visionOS opens a .fileImporter
-        // directly in front of the window that presents it, so the picker appears in front
-        // of the panel. Default placement (in front of the user), not a utility panel.
-        // Opened only while a panel is requested; never launched or restored on its own.
-        Window("Settings", id: SceneID.settings) {
-            SettingsPanelWindow(model: model)
-        }
-        .windowResizability(.contentSize)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
-
         ImmersiveSpace(id: SceneID.portal) {
             CompositorLayer(configuration: PortalLayerConfiguration()) { layerRenderer in
                 let renderer = PortalShellRenderer(layerRenderer: layerRenderer, model: model)
@@ -125,7 +113,6 @@ struct PlayWindow: View {
     @Environment(\.physicalMetrics) private var metrics
     @State private var shaper = WindowShaper()
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
@@ -169,6 +156,41 @@ struct PlayWindow: View {
         let t = min(max(dz / PlayLayout.sceneDepth, 0), 1)
         return dz - PlayLayout.trayStandoff * (1 - t)
     }
+
+    /// Forward offset for the centred dialog panel (Settings, Mods, Disc Setup): the curved
+    /// edge depth plus the dialog clearance, so the panel stands in front of the front edge of
+    /// the live curve. 0 when flat or when the 3D Portal placeholder replaces the picture.
+    private var dialogForwardZ: CGFloat {
+        let curvedPictureShowing = model.displayedCurveAmount > 0
+            && model.renderMode != .immersivePortal
+            && !model.portalRendererActive
+        let forward = CurvedScreenGeometry.dialogForwardOffset(
+            width: model.pictureWidth,
+            curved: curvedPictureShowing,
+            curveAmount: CGFloat(model.displayedCurveAmount)
+        )
+        return min(forward, PlayLayout.sceneDepth)
+    }
+
+    /// Allowed types for the Files picker, by which import asked for it.
+    private var importerTypes: [UTType] {
+        switch model.pendingImport {
+        case .disc: return Self.discImportTypes
+        case .cloudFolder: return [.folder]
+        case .mod, .none: return Self.modImportTypes
+        }
+    }
+
+    private static let modImportTypes: [UTType] = [
+        UTType(filenameExtension: "dusk") ?? .zip,
+        .folder
+    ]
+
+    private static let discImportTypes: [UTType] = [
+        UTType(filenameExtension: "iso") ?? .data,
+        UTType(filenameExtension: "rvz") ?? .data,
+        UTType(filenameExtension: "gcm") ?? .data
+    ]
 
     var body: some View {
         // Back-aligned in depth: the glass is the back face, and the picture, the FPS
@@ -227,28 +249,49 @@ struct PlayWindow: View {
                 // visionOS floats an ornament in front of its anchor; pull it back onto the glass plane.
                 .offset(z: trayZ)
         }
-        // Settings, Mods and Disc Setup are shown in their own flat window (SettingsPanelWindow),
-        // which also presents the system Files picker, so the picker opens in front of the panel.
-        // Open that window while a panel is requested and close it when the panel closes.
+        // Settings, Mods and Disc Setup are shown in a centred ornament, not a system sheet:
+        // visionOS pins a sheet to the window's modal plane, where the curved edges come
+        // forward through it, and gives no way to move it. An ornament honours .offset(z:),
+        // so the panel is placed in front of the curved edges while the curve stays live.
+        // The panel views are unchanged; their Done buttons call model.closeSheet().
+        // Switching between them (e.g. Settings -> Mods) swaps the content in place.
+        .ornament(
+            visibility: model.presentedSheet != nil ? .visible : .hidden,
+            attachmentAnchor: .scene(.center),
+            contentAlignment: .center
+        ) {
+            if let sheet = model.presentedSheet {
+                PlaySheetContent(model: model, initial: sheet)
+                    .glassBackgroundEffect()
+                    // Claim gamepad presses while a panel is open, as on the Play window.
+                    .handlesGameControllerEvents(matching: .gamepad)
+                    // System Files picker (mod, disc, cloud-save folder) is presented from the
+                    // panel ornament itself, which is offset forward by dialogForwardZ, so the
+                    // picker appears directly in front of the Settings / Mods / Disc Setup panel
+                    // and the panel stays open behind it.
+                    .fileImporter(
+                        isPresented: $model.importerPresented,
+                        allowedContentTypes: importerTypes
+                    ) { result in
+                        model.finishImport(result)
+                    }
+                    .offset(z: dialogForwardZ)
+            }
+        }
+        // The ornament has no onDismiss. When a panel closes (Done) run the same
+        // follow-up the sheet's onDismiss ran.
         .onChange(of: model.presentedSheet) { old, new in
-            if new != nil {
-                openWindow(id: SceneID.settings)
-            } else {
-                dismissWindow(id: SceneID.settings)
-                if old != nil {
-                    model.sheetDidDismiss()
-                }
+            if old != nil && new == nil {
+                model.sheetDidDismiss()
             }
         }
-        // First-launch Disc Setup (or any panel requested before this window appeared).
-        .onAppear {
-            if model.presentedSheet != nil {
-                openWindow(id: SceneID.settings)
+        // The system Files picker is attached to the centred panel ornament (see below),
+        // so the panel that asked for it stays open behind it. When the picker ends
+        // (picked or cancelled) clear the request; the panel stays as it is.
+        .onChange(of: model.importerPresented) { _, presented in
+            if !presented {
+                model.importerDidDismiss()
             }
-        }
-        // Closing Play never leaves the Settings window behind.
-        .onDisappear {
-            dismissWindow(id: SceneID.settings)
         }
         .preferredSurroundingsEffect(model.dimming.effect)
         .task {
@@ -290,7 +333,6 @@ struct PlayWindow: View {
                     await dismissImmersiveSpace()
                     openSpace = .none
                 }
-                dismissWindow(id: SceneID.settings)
                 dismissWindow(id: SceneID.play)
                 try? await Task.sleep(for: .milliseconds(50))
                 exit(0)
@@ -399,72 +441,7 @@ struct PlayWindow: View {
     }
 }
 
-/// Flat window hosting Settings, Mods or Disc Setup, and the system Files picker in front of it.
-private struct SettingsPanelWindow: View {
-    @Bindable var model: PlayerModel
-    @Environment(\.dismissWindow) private var dismissWindow
-
-    /// Allowed types for the Files picker, by which import asked for it.
-    private var importerTypes: [UTType] {
-        switch model.pendingImport {
-        case .disc: return Self.discImportTypes
-        case .cloudFolder: return [.folder]
-        case .mod, .none: return Self.modImportTypes
-        }
-    }
-
-    private static let modImportTypes: [UTType] = [
-        UTType(filenameExtension: "dusk") ?? .zip,
-        .folder
-    ]
-
-    private static let discImportTypes: [UTType] = [
-        UTType(filenameExtension: "iso") ?? .data,
-        UTType(filenameExtension: "rvz") ?? .data,
-        UTType(filenameExtension: "gcm") ?? .data
-    ]
-
-    var body: some View {
-        Group {
-            if let sheet = model.presentedSheet {
-                PlaySheetContent(model: model, initial: sheet)
-            } else {
-                Color.clear
-            }
-        }
-        // Claim gamepad presses while a panel is open, as on the Play window.
-        .handlesGameControllerEvents(matching: .gamepad)
-        // System Files picker (mod, disc, cloud-save folder) is presented from this window,
-        // so it appears directly in front of the Settings / Mods / Disc Setup panel,
-        // and the panel stays open behind it.
-        .fileImporter(
-            isPresented: $model.importerPresented,
-            allowedContentTypes: importerTypes
-        ) { result in
-            model.finishImport(result)
-        }
-        // When the picker ends (picked or cancelled) clear the request; the panel stays as it is.
-        .onChange(of: model.importerPresented) { _, presented in
-            if !presented {
-                model.importerDidDismiss()
-            }
-        }
-        .onAppear {
-            if model.presentedSheet == nil {
-                dismissWindow(id: SceneID.settings)
-            }
-        }
-        // Closed with the system close button while a panel was open: close the panel too.
-        .onDisappear {
-            if model.presentedSheet != nil {
-                model.closeSheet()
-                model.sheetDidDismiss()
-            }
-        }
-    }
-}
-
-/// Picks the content of the dialog panel (Settings, Mods or Disc Setup) from the model.
+/// Picks the content of the centred dialog panel (Settings, Mods or Disc Setup) from the model.
 private struct PlaySheetContent: View {
     @Bindable var model: PlayerModel
     let initial: PlayMode
