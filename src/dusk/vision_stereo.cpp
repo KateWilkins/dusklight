@@ -27,6 +27,22 @@ EyeCallback g_onBeginEye = nullptr;
 EyeCallback g_onEndEye = nullptr;
 void* g_callbackUserData = nullptr;
 
+float g_baseViewMtx[3][4] = {};
+float g_baseProjMtx[4][4] = {};
+float g_eyeViewMtx[2][3][4] = {};
+float g_eyeProjMtx[2][4][4] = {};
+bool g_haveEyeMatrices[2] = {false, false};
+
+void remember_eye_matrices(int eye, const float baseView[3][4], const float baseProj[4][4], const EyeMatrices& out) noexcept {
+    std::memcpy(g_baseViewMtx, baseView, sizeof(g_baseViewMtx));
+    std::memcpy(g_baseProjMtx, baseProj, sizeof(g_baseProjMtx));
+    if (eye == 0 || eye == 1) {
+        std::memcpy(g_eyeViewMtx[eye], out.viewMtx, sizeof(out.viewMtx));
+        std::memcpy(g_eyeProjMtx[eye], out.projMtx, sizeof(out.projMtx));
+        g_haveEyeMatrices[eye] = true;
+    }
+}
+
 thread_local bool g_hasActiveEyeProjViewMtx = false;
 thread_local float g_activeEyeProjViewMtx[4][4] = {};
 
@@ -34,7 +50,8 @@ thread_local float g_activeEyeProjViewMtx[4][4] = {};
 // Full disparity at infinity = 2 * kMaxWindowHalfDisparityNdc = 0.090 NDC (4.5% of screen width,
 // comfortably within human IPD fusion limits on a 1.3-1.6 m window).
 constexpr float kMaxWindowHalfDisparityNdc = 0.045f;
-constexpr float kWindowViewingDistanceUnits = 160.0f;
+constexpr float kWindowConvergenceUnits = 110.0f;
+constexpr float kMinPortalRefDistanceUnits = 100.0f;
 constexpr float kFallbackNearPlaneUnits = 5.0f;
 constexpr float kFallbackFarPlaneUnits = 100000.0f;
 constexpr float kMinConvergenceUnits = 80.0f;
@@ -180,6 +197,7 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
 
     const auto mode = get_stereo_mode();
     if (mode == StereoMode::Window2D || (eye != 0 && eye != 1)) {
+        remember_eye_matrices(eye, baseView, baseProj, out);
         return out;
     }
 
@@ -206,12 +224,10 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
             const float halfH = std::max(p.halfH, 1.0f);
             const float ez = std::max(p.ez, kMinPortalEyeZUnits);
 
-            // Strictly behind-the-glass invariant: anchor the portal glass plane at or in front
-            // of TP's near clip plane (effectiveRefDist <= nearDist), and move the projection's
-            // hardware near clip plane to z_eye = -ez (the portal glass plane itself) so any
-            // geometry between the virtual eye and the glass — including walls/cliffs behind TP's
-            // camera — is hardware near-clipped rather than popping in front of the glass.
-            const float effectiveRefDist = std::min(p.refDistance, nearDist);
+            // Keep the portal glass at its reference distance (default 150 u) instead of
+            // collapsing it onto TP's near plane. Head lean still shifts Z by ez - refDistance.
+            // GX near clip stays at TP's original near plane so close tunnel walls are not sliced.
+            const float effectiveRefDist = std::max(p.refDistance, kMinPortalRefDistanceUnits);
             const float zShift = ez - effectiveRefDist;
             out.viewMtx[0][3] = baseView[0][3] - p.ex;
             out.viewMtx[1][3] = baseView[1][3] - p.ey;
@@ -223,33 +239,33 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
             out.projMtx[0][2] = -p.ex / halfW;
             out.projMtx[1][1] = ez / halfH;
             out.projMtx[1][2] = -p.ey / halfH;
-            write_gx_depth_row(out.projMtx, ez, portalFar);
+            write_gx_depth_row(out.projMtx, nearDist, portalFar);
+            remember_eye_matrices(eye, baseView, baseProj, out);
             return out;
         }
     }
 
-    // Strict behind-the-glass virtual-window stereo frustum for 3D Window (Per-Eye) mode:
-    // Pull the virtual eye back by viewing distance D (so z_base = -nearDist sits on the
-    // window glass at z_eye = -D), set the GX hardware near clip plane to D so nothing in
-    // front of the glass can render, and anchor zero-parallax at z_eye = -D:
-    //   x_ndc_right - x_ndc_left = 2 * halfDispNdc * (1 - D / (d + D - nearDist)) >= 0
-    // This preserves rich foreground-to-horizon depth separation (~30% of disparity budget
-    // between Link at 350 u and horizon at 10000 u) with zero pop-out and zero HUD conflict.
+    // 3D Window: keep TP's camera, FOV, and near/far planes (zShift = 0) so narrow
+    // crawlspaces are not sliced by a pulled-back near plane. Zero parallax is anchored
+    // at convergence C = 110 u. Left eye sign is +1 and the shear is added, matching the
+    // existing convention that x_R - x_L >= 0 means behind the glass:
+    //   x_R - x_L = 2 * halfDispNdc * (1 - C / d)
+    // Geometry closer than C sits slightly in front of the glass; everything beyond C
+    // (Link, dialogue, scenery, horizon) stays behind it.
     const float depth = get_stereo_depth();
     const float focalX = baseProj[0][0];
     if (depth > 0.0f && std::isfinite(focalX) && std::abs(focalX) > 1e-5f) {
-        const float viewDist = std::max(kWindowViewingDistanceUnits, nearDist);
-        const float zShift = viewDist - nearDist;
+        const float convergence = kWindowConvergenceUnits;
         const float eyeSign = (eye == 0) ? 1.0f : -1.0f;
         const float halfDispNdc = kMaxWindowHalfDisparityNdc * depth;
-        const float halfIpd = (halfDispNdc * viewDist) / std::abs(focalX);
+        const float halfIpd = (halfDispNdc * convergence) / std::abs(focalX);
 
         out.viewMtx[0][3] += eyeSign * halfIpd;
-        out.viewMtx[2][3] -= zShift;
-        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / viewDist;
-        write_gx_depth_row(out.projMtx, viewDist, farDist + zShift);
+        out.projMtx[0][2] += eyeSign * (halfIpd * focalX) / convergence;
     }
+    (void)farDist;
 
+    remember_eye_matrices(eye, baseView, baseProj, out);
     return out;
 }
 
@@ -310,6 +326,119 @@ void set_eye_callbacks(EyeCallback onBegin, EyeCallback onEnd, void* userData) n
     g_onBeginEye = onBegin;
     g_onEndEye = onEnd;
     g_callbackUserData = userData;
+}
+
+
+namespace {
+
+bool invert4(const float m[4][4], float out[4][4]) noexcept {
+    float a[4][8];
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            a[r][c] = m[r][c];
+            a[r][c + 4] = (r == c) ? 1.0f : 0.0f;
+        }
+    }
+    for (int col = 0; col < 4; ++col) {
+        int pivot = col;
+        for (int r = col + 1; r < 4; ++r) {
+            if (std::fabs(a[r][col]) > std::fabs(a[pivot][col])) pivot = r;
+        }
+        if (std::fabs(a[pivot][col]) < 1e-8f) return false;
+        if (pivot != col) {
+            for (int c = 0; c < 8; ++c) std::swap(a[pivot][c], a[col][c]);
+        }
+        const float div = a[col][col];
+        for (int c = 0; c < 8; ++c) a[col][c] /= div;
+        for (int r = 0; r < 4; ++r) {
+            if (r == col) continue;
+            const float f = a[r][col];
+            for (int c = 0; c < 8; ++c) a[r][c] -= f * a[col][c];
+        }
+    }
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) out[r][c] = a[r][c + 4];
+    }
+    return true;
+}
+
+void mul4x3(const float a[4][4], const float b[4][4], float out[4][4]) noexcept {
+    float tmp[4][4];
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            tmp[r][c] = a[r][0]*b[0][c] + a[r][1]*b[1][c] + a[r][2]*b[2][c] + a[r][3]*b[3][c];
+        }
+    }
+    std::memcpy(out, tmp, sizeof(tmp));
+}
+
+void prefix_times_effect(const float prefix[3][4], const float effect[4][4], float out[4][4]) noexcept {
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            out[i][j] = prefix[i][0]*effect[0][j] + prefix[i][1]*effect[1][j] + prefix[i][2]*effect[2][j] + prefix[i][3]*effect[3][j];
+        }
+    }
+    out[3][0] = 0.0f;
+    out[3][1] = 0.0f;
+    out[3][2] = 0.0f;
+    out[3][3] = 1.0f;
+}
+
+} // namespace
+
+bool adjust_view_projmap_tex_mtx(const float baked[3][4], const float effectMtx[4][4],
+                                 const float prefix[3][4], int texMtxMode, float out[3][4]) noexcept {
+    std::memcpy(out, baked, sizeof(float) * 12);
+    if (!is_stereo_active() || baked == nullptr || effectMtx == nullptr || prefix == nullptr || out == nullptr) {
+        return false;
+    }
+    if (texMtxMode != 3 && texMtxMode != 9) {
+        return false;
+    }
+    if (std::fabs(effectMtx[2][2] - (-1.0f)) > 1e-3f || std::fabs(effectMtx[2][3]) > 1e-3f) {
+        return false;
+    }
+    const int eye = current_eye();
+    if ((eye != 0 && eye != 1) || !g_haveEyeMatrices[eye]) {
+        return false;
+    }
+
+    float effectEye[4][4];
+    std::memcpy(effectEye, effectMtx, sizeof(effectEye));
+    const float baseFx = g_baseProjMtx[0][0];
+    const float baseFy = g_baseProjMtx[1][1];
+    if (std::fabs(baseFx) > 1e-6f) {
+        effectEye[0][2] += (effectMtx[0][0] / baseFx) * (g_eyeProjMtx[eye][0][2] - g_baseProjMtx[0][2]);
+    }
+    if (std::fabs(baseFy) > 1e-6f) {
+        effectEye[1][2] += (effectMtx[1][1] / baseFy) * (g_eyeProjMtx[eye][1][2] - g_baseProjMtx[1][2]);
+    }
+
+    float aBase[4][4];
+    float aEye[4][4];
+    prefix_times_effect(prefix, effectMtx, aBase);
+    prefix_times_effect(prefix, effectEye, aEye);
+    float invA[4][4];
+    if (!invert4(aBase, invA)) {
+        return false;
+    }
+
+    float baked4[4][4] = {};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) baked4[r][c] = baked[r][c];
+    }
+    baked4[3][3] = 1.0f;
+    float input[4][4];
+    mul4x3(invA, baked4, input);
+    for (int r = 0; r < 3; ++r) {
+        input[r][3] += g_eyeViewMtx[eye][r][3] - g_baseViewMtx[r][3];
+    }
+    float result[4][4];
+    mul4x3(aEye, input, result);
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) out[r][c] = result[r][c];
+    }
+    return true;
 }
 
 } // namespace dusk::vision

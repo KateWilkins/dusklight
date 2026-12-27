@@ -67,6 +67,13 @@ void set_active_eye_proj_view_mtx(const float mtx[4][4]) noexcept;
 void clear_active_eye_proj_view_mtx() noexcept;
 bool get_active_eye_proj_view_mtx(float out[4][4]) noexcept;
 
+// Rebuild a baked ViewProjmap / ViewProjmapBasic texture matrix for the active stereo eye.
+// prefix is the SRT (and q, for ViewProjmap) matrix that was concatenated in front of effectMtx.
+// Returns false and copies baked to out when stereo is inactive, the mode is not 3 or 9,
+// or the effect matrix is not a perspective light projection. Does not modify baked or effectMtx.
+bool adjust_view_projmap_tex_mtx(const float baked[3][4], const float effectMtx[4][4],
+                                 const float prefix[3][4], int texMtxMode, float out[3][4]) noexcept;
+
 // Eye pass lifecycle hooks (called from mDoGph_Painter around each eye's 3D pass).
 void begin_eye_pass(int eye) noexcept;
 void end_eye_pass(int eye) noexcept;

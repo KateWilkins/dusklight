@@ -7,6 +7,9 @@
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
+#include "JSystem/J3DGraphBase/J3DTransform.h"
+#include "JSystem/J3DGraphBase/J3DTexture.h"
+#include "JSystem/J3DGraphBase/J3DMatBlock.h"
 #include "JSystem/J3DGraphBase/J3DShapeMtx.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include <os.h>
@@ -213,6 +216,112 @@ bool J3DMatPacket::isSame(J3DMatPacket* pOther) const {
     return mMaterialID == pOther->mMaterialID && (mMaterialID & 0x80000000) == 0;
 }
 
+
+#if TARGET_PC
+namespace {
+float read_be_f32(const u8* p) {
+    const u32 bits = (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | u32(p[3]);
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+void write_be_f32(u8* p, float value) {
+    u32 bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    p[0] = u8(bits >> 24);
+    p[1] = u8(bits >> 16);
+    p[2] = u8(bits >> 8);
+    p[3] = u8(bits);
+}
+void build_view_projmap_prefix(J3DTexMtx* texMtx, Mtx prefix) {
+    const J3DTexMtxInfo& info = texMtx->getTexMtxInfo();
+    const u32 mode = info.mInfo & 0x3f;
+    const u32 maya = u32(info.mInfo & 0x80) >> 7;
+    Mtx srt;
+    if (mode == 9) {
+        if (maya == 0) J3DGetTextureMtx(info.mSRT, info.mCenter, srt);
+        else J3DGetTextureMtxMaya(info.mSRT, srt);
+        static Mtx qMtx = {
+            {0.5f, 0.0f, 0.5f, 0.0f},
+            {0.0f, -0.5f, 0.5f, 0.0f},
+            {0.0f, 0.0f, 1.0f, 0.0f},
+        };
+        MTXConcat(srt, qMtx, prefix);
+    } else {
+        if (maya == 0) J3DGetTextureMtxOld(info.mSRT, info.mCenter, srt);
+        else J3DGetTextureMtxMayaOld(info.mSRT, srt);
+        MTXCopy(srt, prefix);
+    }
+}
+struct StereoTexMtxRestore {
+    u8* bytes = nullptr;
+    u8 saved[512] = {};
+    u32 length = 0;
+};
+void patch_stereo_view_projmap(J3DMaterial* material, J3DDisplayListObj* dl, StereoTexMtxRestore& restore) {
+    if (material == nullptr || dl == nullptr || !dusk::vision::is_stereo_active()) return;
+    if (j3dSys.checkFlag(J3DSysFlag_PostTexMtx)) return;
+    J3DTexGenBlock* block = material->getTexGenBlock();
+    if (block == nullptr || block->getType() != 'TGPT') return;
+    u8* list = dl->getDisplayList(0);
+    if (list == nullptr) return;
+    const u32 offset = block->getTexMtxOffset();
+    const u32 size = dl->getDisplayListSize();
+    if (offset >= size) return;
+
+    u32 cursor = offset;
+    u32 end = offset;
+    for (u32 i = 0; i < 8; ++i) {
+        if (block->getTexMtx(i) == nullptr) continue;
+        if (cursor + 5 > size || list[cursor] != 0x10) break;
+        const u32 len = ((u32(list[cursor + 1]) << 8) | u32(list[cursor + 2])) + 1;
+        const u32 cmdSize = 5 + len * 4;
+        if (cursor + cmdSize > size) break;
+        cursor += cmdSize;
+        end = cursor;
+    }
+    if (end <= offset || end - offset > sizeof(restore.saved)) return;
+    restore.bytes = list + offset;
+    restore.length = end - offset;
+    std::memcpy(restore.saved, restore.bytes, restore.length);
+
+    cursor = offset;
+    for (u32 i = 0; i < 8; ++i) {
+        J3DTexMtx* texMtx = block->getTexMtx(i);
+        if (texMtx == nullptr) continue;
+        if (cursor + 5 > size || list[cursor] != 0x10) break;
+        const u32 len = ((u32(list[cursor + 1]) << 8) | u32(list[cursor + 2])) + 1;
+        const u32 cmdSize = 5 + len * 4;
+        if (cursor + cmdSize > size) break;
+        const u32 mode = texMtx->getTexMtxInfo().mInfo & 0x3f;
+        if ((mode == 3 || mode == 9) && len == 12) {
+            float baked[3][4];
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    baked[r][c] = read_be_f32(list + cursor + 5 + (r * 4 + c) * 4);
+            Mtx prefix;
+            build_view_projmap_prefix(texMtx, prefix);
+            float adjusted[3][4];
+            if (dusk::vision::adjust_view_projmap_tex_mtx(
+                    baked, texMtx->getTexMtxInfo().mEffectMtx, prefix, int(mode), adjusted)) {
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        write_be_f32(list + cursor + 5 + (r * 4 + c) * 4, adjusted[r][c]);
+            }
+        }
+        cursor += cmdSize;
+    }
+}
+void restore_stereo_view_projmap(StereoTexMtxRestore& restore) {
+    if (restore.bytes != nullptr && restore.length > 0) {
+        std::memcpy(restore.bytes, restore.saved, restore.length);
+        restore.bytes = nullptr;
+        restore.length = 0;
+    }
+}
+} // namespace
+#endif
+
 void J3DMatPacket::draw() {
     ZoneScoped;
 #if TARGET_PC 
@@ -228,7 +337,14 @@ void J3DMatPacket::draw() {
     }
 #endif
 
+#if TARGET_PC
+    StereoTexMtxRestore stereoTexRestore;
+    patch_stereo_view_projmap(mpMaterial, mpDisplayListObj, stereoTexRestore);
+#endif
     callDL();
+#if TARGET_PC
+    restore_stereo_view_projmap(stereoTexRestore);
+#endif
 
     J3DShapePacket* packet = getShapePacket();
 #if TARGET_PC
