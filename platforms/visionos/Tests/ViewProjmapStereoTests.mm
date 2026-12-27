@@ -95,6 +95,21 @@ void projectEye(const dusk::vision::EyeMatrices& m, float x, float y, float z, f
 @interface ViewProjmapStereoTests : XCTestCase
 @end
 
+extern "C" int dusk_vision_test_view_projmap_packets(char* message, int messageSize);
+
+@interface ViewProjmapPacketTests : XCTestCase
+@end
+
+@implementation ViewProjmapPacketTests
+
+- (void)testPacketPatcherCoversBMDBlocksDifferedShapeListsAndBakeView {
+    char message[512] = {};
+    const int failures = dusk_vision_test_view_projmap_packets(message, (int)sizeof(message));
+    XCTAssertEqual(failures, 0, @"%s", message);
+}
+
+@end
+
 @implementation ViewProjmapStereoTests
 
 - (void)tearDown {

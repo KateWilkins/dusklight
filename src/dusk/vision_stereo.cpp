@@ -441,6 +441,53 @@ bool adjust_view_projmap_tex_mtx(const float baked[3][4], const float effectMtx[
     return true;
 }
 
+bool rebuild_stereo_view_projmap_tex_mtx(const float effectMtx[4][4], const float prefix[3][4],
+                                        int texMtxMode, const float viewInput[3][4], float out[3][4]) noexcept {
+    if (!is_stereo_active() || effectMtx == nullptr || prefix == nullptr || viewInput == nullptr || out == nullptr) {
+        return false;
+    }
+    if (texMtxMode != 3 && texMtxMode != 9) {
+        return false;
+    }
+    // C_MTXLightPerspective signature used by TP water: row 2 is (0, 0, -1, 0).
+    if (std::fabs(effectMtx[2][2] - (-1.0f)) > 1e-3f || std::fabs(effectMtx[2][3]) > 1e-3f) {
+        return false;
+    }
+    const int eye = current_eye();
+    if ((eye != 0 && eye != 1) || !g_haveEyeMatrices[eye]) {
+        return false;
+    }
+
+    float effectEye[4][4];
+    std::memcpy(effectEye, effectMtx, sizeof(effectEye));
+    const float baseFx = g_baseProjMtx[0][0];
+    const float baseFy = g_baseProjMtx[1][1];
+    if (std::fabs(baseFx) > 1e-6f) {
+        effectEye[0][2] += (effectMtx[0][0] / baseFx) * (g_eyeProjMtx[eye][0][2] - g_baseProjMtx[0][2]);
+    }
+    if (std::fabs(baseFy) > 1e-6f) {
+        effectEye[1][2] += (effectMtx[1][1] / baseFy) * (g_eyeProjMtx[eye][1][2] - g_baseProjMtx[1][2]);
+    }
+
+    // J3DTexMtx::calcTexMtx: J3DMtxProjConcat(prefix, effect) then MTXConcat(..., viewInput).
+    float projected[3][4];
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            projected[i][j] = prefix[i][0] * effectEye[0][j] + prefix[i][1] * effectEye[1][j] +
+                              prefix[i][2] * effectEye[2][j] + prefix[i][3] * effectEye[3][j];
+        }
+    }
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out[r][c] = projected[r][0] * viewInput[0][c] + projected[r][1] * viewInput[1][c] +
+                        projected[r][2] * viewInput[2][c];
+        }
+        out[r][3] = projected[r][0] * viewInput[0][3] + projected[r][1] * viewInput[1][3] +
+                    projected[r][2] * viewInput[2][3] + projected[r][3];
+    }
+    return true;
+}
+
 } // namespace dusk::vision
 
 extern "C" {

@@ -731,6 +731,7 @@ public final class PlayerModel {
                 self.toastDismissTask?.cancel()
                 self.toastDismissTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 3_500_000_000)
+                    guard !Task.isCancelled else { return }
                     guard let self, self.screenshotToastToken == token else { return }
                     self.statusToast = nil
                 }

@@ -74,6 +74,15 @@ bool get_active_eye_proj_view_mtx(float out[4][4]) noexcept;
 bool adjust_view_projmap_tex_mtx(const float baked[3][4], const float effectMtx[4][4],
                                  const float prefix[3][4], int texMtxMode, float out[3][4]) noexcept;
 
+// Recompute a ViewProjmap / ViewProjmapBasic (mode 3 or 9) texture matrix from the
+// material prefix and effect matrix against viewInput (the active eye view, optionally
+// concatenated with the material joint matrix, matching J3DTexMtx::calc).
+// The perspective effect matrix is sheared by the active eye projection.
+// Returns false and leaves out unchanged when stereo is inactive, the mode is not 3 or 9,
+// or the effect matrix is not a perspective light projection. Does not modify effectMtx.
+bool rebuild_stereo_view_projmap_tex_mtx(const float effectMtx[4][4], const float prefix[3][4],
+                                        int texMtxMode, const float viewInput[3][4], float out[3][4]) noexcept;
+
 // Eye pass lifecycle hooks (called from mDoGph_Painter around each eye's 3D pass).
 void begin_eye_pass(int eye) noexcept;
 void end_eye_pass(int eye) noexcept;
