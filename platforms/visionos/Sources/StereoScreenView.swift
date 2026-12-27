@@ -72,27 +72,36 @@ struct StereoScreenView: View {
             // Sleek bottom status / disc-import bar when no disc image is loaded yet
             VStack(spacing: 10) {
                 HStack(spacing: 12) {
-                    Label(model.renderMode.title, systemImage: model.stereoEnabled ? "cube.transparent.fill" : "display")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-
-                    if model.curved {
-                        Label("Curved \(Int(model.curveAmount * 100))%", systemImage: "rectangle.portrait.and.arrow.right")
+                    // Status pills stay hidden while the game is running and appear together while paused.
+                    if model.showsStatusPills {
+                        Label(model.renderMode.title, systemImage: model.stereoEnabled ? "cube.transparent.fill" : "display")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
-                    }
 
-                    if model.userPaused {
+                        if model.curved {
+                            Label("Curved \(Int(model.curveAmount * 100))%", systemImage: "rectangle.portrait.and.arrow.right")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+
                         Label("Paused", systemImage: "pause.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.yellow)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
+
+                        if let disc = model.discInfo {
+                            Label(disc.fileName, systemImage: "opticaldisc.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
                     }
 
                     if model.discInfo == nil {
@@ -105,12 +114,6 @@ struct StereoScreenView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         .accessibilityIdentifier("canvas.importDisc")
-                    } else if let disc = model.discInfo {
-                        Label(disc.fileName, systemImage: "opticaldisc.fill")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
                     }
                 }
 
@@ -120,9 +123,11 @@ struct StereoScreenView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
                         .background(.thinMaterial, in: Capsule())
+                        .transition(.opacity)
                 }
             }
             .padding(.bottom, 18)
+            .animation(.easeInOut(duration: 0.25), value: model.statusToast)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .frame(depth: PlayLayout.sceneDepth, alignment: .back)
             .offset(z: overlayZ)

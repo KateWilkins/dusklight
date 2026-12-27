@@ -53,9 +53,6 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.stereoStrength")
                         }
 
-                        Text("All 3D geometry renders strictly behind the window glass so HUD and speech boxes sit cleanly on the glass.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     } else if model.renderMode == .immersivePortal {
                         VStack(alignment: .leading) {
                             HStack {

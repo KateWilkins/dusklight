@@ -311,4 +311,25 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(elapsed, 0.05)
         XCTAssertLessThan(elapsed, 0.8)
     }
+    func testStatusPillsHiddenWhileRunningAndShownWhenPaused() {
+        let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        XCTAssertFalse(model.userPaused)
+        XCTAssertFalse(model.showsStatusPills)
+        model.togglePause()
+        XCTAssertTrue(model.userPaused)
+        XCTAssertTrue(model.showsStatusPills)
+        model.togglePause()
+        XCTAssertFalse(model.showsStatusPills)
+    }
+
+    func testRenderModeAndCurvedChangesShowTransientToast() {
+        let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        XCTAssertNil(model.statusToast)
+        model.renderMode = .stereoWindow
+        XCTAssertEqual(model.statusToast, RenderMode.stereoWindow.title)
+        model.curved = true
+        XCTAssertEqual(model.statusToast, "Curved screen on")
+        model.curved = false
+        XCTAssertEqual(model.statusToast, "Curved screen off")
+    }
 }

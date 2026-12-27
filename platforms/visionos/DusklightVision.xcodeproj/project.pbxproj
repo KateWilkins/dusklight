@@ -13,6 +13,7 @@
 		2958924990CB9E7F7D06BBB5 /* PortalImmersiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */; };
 		2A90F61F88286AE4BDCB76E2 /* DusklightVisionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE64C8ED7EADC9463EA212A5 /* DusklightVisionApp.swift */; };
 		4719655890E2F4AB5EB1B5E3 /* NativeBridgeStereoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */; };
+		47E40B183121F526C0652C08 /* PadLatchTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = 6F8BB88276D71B9E516C72ED /* PadLatchTests.mm */; };
 		5B8CF35E934AB37882302E71 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEBFC967C4D3BE83B9DF005 /* WindowLayout.swift */; };
 		60937B7F4E21618D1E744C6C /* NativeDusklightGuest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39FEE8F757AD826586D4DF69 /* NativeDusklightGuest.swift */; };
 		6710E0DC6B338ECAE2F99E59 /* CloudSaveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9121EEDDC8198B98488B3BBD /* CloudSaveSync.swift */; };
@@ -67,6 +68,7 @@
 		4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoScreenView.swift; sourceTree = "<group>"; };
 		64E8921AC4F95F66F86DA9A1 /* ModsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModsView.swift; sourceTree = "<group>"; };
 		6ABEF182CA7CD62EFB8FD467 /* DusklightVisionUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DusklightVisionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		6F8BB88276D71B9E516C72ED /* PadLatchTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = PadLatchTests.mm; sourceTree = "<group>"; };
 		79552AC5665565B6D68FEE50 /* DusklightVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DusklightVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D318E5C53699F2162B9B44D /* DusklightVisionBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = DusklightVisionBridge.mm; sourceTree = "<group>"; };
 		9121EEDDC8198B98488B3BBD /* CloudSaveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSaveSync.swift; sourceTree = "<group>"; };
@@ -165,6 +167,7 @@
 				BBA57C4C93E9C935496B5000 /* FaceButtonLayoutTests.swift */,
 				F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */,
 				15DBA899A36E15B01FA91BF7 /* NativeStereoCoreTests.mm */,
+				6F8BB88276D71B9E516C72ED /* PadLatchTests.mm */,
 				0C23F2482BAAF96C4370DB25 /* PlayerModelTests.swift */,
 				291164CCE524CDDDFF9A7F2A /* PortalProjectionMathTests.swift */,
 				DBA54DAD846651C3880413BE /* SpatialPhotoCaptureTests.swift */,
@@ -293,6 +296,7 @@
 				EA9C9175DDB518BA478AD237 /* FaceButtonLayoutTests.swift in Sources */,
 				4719655890E2F4AB5EB1B5E3 /* NativeBridgeStereoTests.swift in Sources */,
 				7E391913D483C81FA7820D9B /* NativeStereoCoreTests.mm in Sources */,
+				47E40B183121F526C0652C08 /* PadLatchTests.mm in Sources */,
 				EBCDE875A708B039FAE665E7 /* PlayerModelTests.swift in Sources */,
 				0BA6E6B513FE31CDB36D1F03 /* PortalProjectionMathTests.swift in Sources */,
 				EBB74300EE01E5987C1DEB04 /* SpatialPhotoCaptureTests.swift in Sources */,

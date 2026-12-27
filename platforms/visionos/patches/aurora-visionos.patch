@@ -130,7 +130,7 @@ index b1a0d8b..1f1c4cc 100644
  
  void rumble(const uint16_t lowFreq, const uint16_t highFreq, const uint16_t durationMs) noexcept {
 diff --git a/lib/dolphin/pad/pad.cpp b/lib/dolphin/pad/pad.cpp
-index 4e135d2..132dc39 100644
+index 4e135d2..0b2b42b 100644
 --- a/lib/dolphin/pad/pad.cpp
 +++ b/lib/dolphin/pad/pad.cpp
 @@ -7,6 +7,7 @@
@@ -260,7 +260,48 @@ index 4e135d2..132dc39 100644
  }
  
  static void EnsureMappingLoaded(aurora::input::GameController* controller) {
-@@ -1871,3 +1931,21 @@ PADControllerType PADGetControllerTypeForIndex(const u32 index) {
+@@ -708,6 +768,18 @@ static void merge_virtual_status(PADStatus& status, const PADStatus& virtualStat
+   status.analogB = std::max(status.analogB, virtualStatus.analogB);
+ }
+ 
++// Button-down edges that arrived since the last PADRead. A tap whose DOWN and UP
++// both land between two reads would otherwise be invisible, because PADRead only
++// samples the instantaneous SDL button state.
++std::array<std::atomic<uint16_t>, PAD_CHANMAX> g_latchedButtons{};
++
++static void latch_pad_button(uint32_t port, uint16_t mask) {
++  if (port >= PAD_CHANMAX || mask == 0) {
++    return;
++  }
++  g_latchedButtons[port].fetch_or(mask, std::memory_order_acq_rel);
++}
++
+ u32 PADRead(PADStatus* status) {
+   if (!g_initialized) {
+     Log.fatal("PADRead called before PADInit()!");
+@@ -731,6 +803,9 @@ u32 PADRead(PADStatus* status) {
+       g_suppressedButtons[i] = 0;
+       g_suppressLeftTrigger[i] = false;
+       g_suppressRightTrigger[i] = false;
++      // Drop any edge latched for a port with nothing connected so it cannot
++      // surface later as a stale press when a controller is assigned.
++      g_latchedButtons[i].store(0, std::memory_order_release);
+       continue;
+     }
+ 
+@@ -935,6 +1010,11 @@ u32 PADRead(PADStatus* status) {
+       }
+     }
+ 
++    // Deliver every button-down edge for at least this read, even if the button
++    // was released again before PADRead ran. A button that is still held is
++    // already set above, so OR-ing the latch cannot create a second trigger.
++    status[i].button |= g_latchedButtons[i].exchange(0, std::memory_order_acq_rel);
++
+     if (g_blockPAD) {
+       neutralize_status(status[i]);
+     } else {
+@@ -1871,3 +1951,69 @@ PADControllerType PADGetControllerTypeForIndex(const u32 index) {
    }
    return static_cast<PADControllerType>(type);
  }
@@ -281,6 +322,54 @@ index 4e135d2..132dc39 100644
 +
 +extern "C" int32_t aurora_vision_get_face_button_layout(void) {
 +  return g_faceButtonLayout.load(std::memory_order_relaxed);
++}
++
++extern "C" void aurora_pad_latch_button_down(uint32_t port, uint16_t padButtonMask) {
++  latch_pad_button(port, padButtonMask);
++}
++
++extern "C" uint16_t aurora_pad_consume_latched_buttons(uint32_t port) {
++  if (port >= PAD_CHANMAX) {
++    return 0;
++  }
++  return g_latchedButtons[port].exchange(0, std::memory_order_acq_rel);
++}
++
++extern "C" void aurora_pad_latch_gamepad_button_down(uint32_t instance, uint8_t sdlButton) {
++  const int32_t player = aurora::input::player_index(instance);
++  if (player < 0 || player >= static_cast<int32_t>(PAD_CHANMAX)) {
++    return;
++  }
++  auto* controller = aurora::input::get_controller_for_player(static_cast<uint32_t>(player));
++  if (controller == nullptr) {
++    return;
++  }
++  EnsureMappingLoaded(controller);
++  uint16_t mask = 0;
++  for (const auto& mapping : controller->m_buttonMapping) {
++    if (mapping.nativeButton == sdlButton && mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID) {
++      mask |= mapping.padButton;
++    }
++  }
++  latch_pad_button(static_cast<uint32_t>(player), mask);
++}
++
++extern "C" void aurora_pad_latch_key_down(int32_t scancode) {
++  if (scancode <= PAD_KEY_INVALID) {
++    return;
++  }
++  for (uint32_t port = 0; port < PAD_CHANMAX; ++port) {
++    if (!g_keyboardBindings[port].m_mappingsSet) {
++      continue;
++    }
++    uint16_t mask = 0;
++    for (const auto& mapping : g_keyboardBindings[port].m_buttonMapping) {
++      if (mapping.scancode == scancode) {
++        mask |= mapping.padButton;
++      }
++    }
++    latch_pad_button(port, mask);
++  }
 +}
 diff --git a/lib/imgui.cpp b/lib/imgui.cpp
 index 07a0ec1..96d9dc4 100644
@@ -596,7 +685,7 @@ index a1ce5c0..a0e1c42 100644
  
  } // namespace aurora::webgpu
 diff --git a/lib/window.cpp b/lib/window.cpp
-index 2a4aadf..04da8e5 100644
+index 2a4aadf..a2c2d80 100644
 --- a/lib/window.cpp
 +++ b/lib/window.cpp
 @@ -1,3 +1,5 @@
@@ -605,7 +694,17 @@ index 2a4aadf..04da8e5 100644
  #include "window.hpp"
  
  #ifdef AURORA_ENABLE_GX
-@@ -49,6 +51,10 @@ AuroraWindowSize g_windowSize;
+@@ -5,6 +7,9 @@
+ #include "webgpu/gpu.hpp"
+ #endif
+ #include "input.hpp"
++
++extern "C" void aurora_pad_latch_gamepad_button_down(uint32_t instance, uint8_t sdlButton);
++extern "C" void aurora_pad_latch_key_down(int32_t scancode);
+ #include "internal.hpp"
+ 
+ #include <aurora/aurora.h>
+@@ -49,6 +54,10 @@ AuroraWindowSize g_windowSize;
  std::vector<AuroraEvent> g_events;
  std::deque<std::string> g_eventStrings;
  std::atomic_bool g_backgrounded = false;
@@ -616,7 +715,24 @@ index 2a4aadf..04da8e5 100644
  #if defined(SDL_PLATFORM_ANDROID)
  std::atomic_bool g_surfaceReady = false;
  #else
-@@ -290,6 +296,15 @@ const AuroraEvent* poll_events() {
+@@ -221,6 +230,16 @@ void process_event(SDL_Event& event) {
+     });
+     break;
+   }
++  case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
++    aurora_pad_latch_gamepad_button_down(event.gbutton.which, event.gbutton.button);
++    break;
++  }
++  case SDL_EVENT_KEY_DOWN: {
++    if (!event.key.repeat) {
++      aurora_pad_latch_key_down(static_cast<int32_t>(event.key.scancode));
++    }
++    break;
++  }
+   case SDL_EVENT_GAMEPAD_ADDED: {
+     auto instance = input::add_controller(event.gdevice.which);
+     g_events.push_back(AuroraEvent{
+@@ -290,6 +309,15 @@ const AuroraEvent* poll_events() {
    SDL_Event event;
    // Clear out the previous scroll values to prevent ghost input
    input::set_mouse_scroll(0, 0);
@@ -632,7 +748,7 @@ index 2a4aadf..04da8e5 100644
    if (is_paused()) {
      ZoneScopedN("SDL_WaitEvent (paused)");
      if (SDL_WaitEvent(&event)) {
-@@ -317,6 +332,9 @@ const AuroraEvent* poll_events() {
+@@ -317,6 +345,9 @@ const AuroraEvent* poll_events() {
  }
  
  bool create_window(AuroraBackend backend) {
@@ -642,7 +758,7 @@ index 2a4aadf..04da8e5 100644
    SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
  #if TARGET_OS_IOS || TARGET_OS_TV
    flags |= SDL_WINDOW_FULLSCREEN;
-@@ -409,6 +427,17 @@ bool initialize() {
+@@ -409,6 +440,17 @@ bool initialize() {
    /* We don't want to initialize anything input related here, otherwise the add events will get lost to the void */
    TRY(SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), "Error setting {}: {}", SDL_HINT_ORIENTATIONS,
        SDL_GetError());
@@ -660,7 +776,7 @@ index 2a4aadf..04da8e5 100644
    TRY(SDL_InitSubSystem(SDL_INIT_EVENTS | SDL_INIT_VIDEO), "Error initializing SDL: {}", SDL_GetError());
    time::internal::set_pause_reason(time::internal::PauseReason::Surface,
                                     !g_surfaceReady.load(std::memory_order_acquire));
-@@ -439,7 +468,9 @@ bool initialize_event_watch() {
+@@ -439,7 +481,9 @@ bool initialize_event_watch() {
  void shutdown() {
    SDL_RemoveEventWatch(lifecycle_event_watch, nullptr);
    destroy_window();
@@ -671,7 +787,7 @@ index 2a4aadf..04da8e5 100644
    SDL_Quit();
  }
  
-@@ -448,9 +479,16 @@ AuroraWindowSize get_window_size() {
+@@ -448,9 +492,16 @@ AuroraWindowSize get_window_size() {
    int height = 0;
    int native_fb_w = 0;
    int native_fb_h = 0;
@@ -691,7 +807,7 @@ index 2a4aadf..04da8e5 100644
  
    int fb_w = native_fb_w;
    int fb_h = native_fb_h;
-@@ -472,7 +510,7 @@ AuroraWindowSize get_window_size() {
+@@ -472,7 +523,7 @@ AuroraWindowSize get_window_size() {
      }
    }
  
@@ -700,7 +816,7 @@ index 2a4aadf..04da8e5 100644
    return {
        .width = static_cast<uint32_t>(width),
        .height = static_cast<uint32_t>(height),
-@@ -489,6 +527,9 @@ SDL_Window* get_sdl_window() { return g_window; }
+@@ -489,6 +540,9 @@ SDL_Window* get_sdl_window() { return g_window; }
  SDL_Renderer* get_sdl_renderer() { return g_renderer; }
  
  bool is_paused() noexcept {
@@ -710,7 +826,7 @@ index 2a4aadf..04da8e5 100644
    if (!is_presentable()) {
      return true;
    }
-@@ -505,6 +546,9 @@ bool is_paused() noexcept {
+@@ -505,6 +559,9 @@ bool is_paused() noexcept {
  }
  
  bool is_presentable() noexcept {
@@ -720,7 +836,7 @@ index 2a4aadf..04da8e5 100644
    return g_window != nullptr && !g_backgrounded.load(std::memory_order_acquire) &&
           g_surfaceReady.load(std::memory_order_acquire);
  }
-@@ -532,25 +576,30 @@ bool push_custom_event(CustomEvent eventType) {
+@@ -532,25 +589,30 @@ bool push_custom_event(CustomEvent eventType) {
  }
  
  void set_title(const char* title) {
@@ -752,7 +868,7 @@ index 2a4aadf..04da8e5 100644
    TRY_WARN(SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED),
             "Failed to center window: {}", SDL_GetError());
  }
-@@ -589,6 +638,18 @@ void set_frame_buffer_aspect_fit(bool fit) {
+@@ -589,6 +651,18 @@ void set_frame_buffer_aspect_fit(bool fit) {
  
  void set_background_input(bool value) { SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, value ? "1" : "0"); }
  

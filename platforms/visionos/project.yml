@@ -35,6 +35,9 @@ targets:
       properties:
         NSPhotoLibraryAddUsageDescription: "Dusklight saves screenshots and 3D Spatial Photos to your Photos library."
         NSWorldSensingUsageDescription: "Dusklight uses head pose tracking to render the 3D Portal with live parallax."
+        GCSupportsControllerUserInteraction: true
+        GCSupportedGameControllers:
+          - ProfileName: ExtendedGamepad
         UIApplicationSceneManifest:
           UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
           UIApplicationSupportsMultipleScenes: true

@@ -245,6 +245,9 @@ public final class PlayerModel {
         didSet {
             guard curved != oldValue else { return }
             preferences.set(curved, forKey: Self.curvedDefaultsKey)
+            if statusFeedbackEnabled {
+                showStatusToast(curved ? "Curved screen on" : "Curved screen off")
+            }
         }
     }
     public var curveAmount: Double = 0.45 {
@@ -267,6 +270,9 @@ public final class PlayerModel {
                     lastStereoMode = renderMode
                 }
                 guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
+                if statusFeedbackEnabled {
+                    showStatusToast(renderMode.title)
+                }
             }
         }
     }
@@ -484,6 +490,10 @@ public final class PlayerModel {
     public var discInfo: DiscInfo?
     public var mods: [ModEntry]
     public var statusToast: String?
+    /// False while saved preferences are being restored, so launch does not toast.
+    private var statusFeedbackEnabled = false
+    /// Status pills are hidden while the game runs and shown together while paused.
+    public var showsStatusPills: Bool { userPaused }
     public var playShutterSound: () -> Void = { playVisionShutterSound() }
     private var screenshotToastToken: UInt64 = 0
     private var toastDismissTask: Task<Void, Never>?
@@ -677,6 +687,19 @@ public final class PlayerModel {
         self.guest.applyRenderMode(renderMode, stereoDepth: stereoDepth, convergenceDistance: convergenceDistance)
         self.guest.applyMods(self.mods)
         self.guest.applyFaceButtonLayout(faceButtonLayout)
+        statusFeedbackEnabled = true
+    }
+
+    /// Shows a short status message and clears it after about 2.5 seconds.
+    public func showStatusToast(_ message: String, duration: TimeInterval = 2.5) {
+        toastDismissTask?.cancel()
+        statusToast = message
+        toastDismissTask = Task { @MainActor [weak self] in
+            let nanos = UInt64(max(duration, 0) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            self?.statusToast = nil
+        }
     }
 
     public func togglePause() {
@@ -957,7 +980,7 @@ public final class PlayerModel {
         )
         discInfo = info
         (guest as? NativeDusklightGuest)?.setDiscPath(url)
-        statusToast = "Disc ready: \(info.fileName)"
+        showStatusToast("Disc ready: \(info.fileName)")
         return info
     }
 
