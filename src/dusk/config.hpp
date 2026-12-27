@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <concepts>
 #include <functional>
 #include <nlohmann/json.hpp>
@@ -113,6 +115,13 @@ void shutdown();
  * \brief Save the config to file.
  */
 void save();
+
+// Keys that are not registered as CVars (e.g. mod.<id>.enabled for a mod that is not loaded
+// in this session). Setting stores the value and saves config.json; a later Register() of the
+// same name picks it up. Returns false if the key is currently registered.
+bool set_unregistered_value(std::string_view name, const nlohmann::json& value);
+// Reads a key that is not registered. Returns nullopt if absent or registered.
+std::optional<nlohmann::json> get_unregistered_value(std::string_view name);
 
 /**
  * \brief Get a registered CVar by name.

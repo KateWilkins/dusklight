@@ -80,7 +80,8 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertEqual(guest.spatialScreenshotCount, 1)
     }
 
-    func testModDiscoveryImportAndRemovalInTempDir() throws {
+    @MainActor
+    func testModDiscoveryImportAndRemovalInTempDir() async throws {
         let fm = FileManager.default
         let tempRoot = fm.temporaryDirectory.appendingPathComponent("dusklight-mods-test-\(UUID().uuidString)", isDirectory: true)
         let modsDir = tempRoot.appendingPathComponent("mods", isDirectory: true)
@@ -88,7 +89,7 @@ final class PlayerModelTests: XCTestCase {
         let badFile = tempRoot.appendingPathComponent("not_a_mod.txt")
         try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tempRoot) }
-        try Data("dusk-pack".utf8).write(to: sourcePack)
+        try ModFileStoreTests.zip([("mod.json", Data(#"{"id":"hdpack","name":"HDPack"}"#.utf8))], deflate: false).write(to: sourcePack)
         try Data("nope".utf8).write(to: badFile)
 
         let guest = MockDusklightGuest()
@@ -96,16 +97,21 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertTrue(model.mods.isEmpty, "Should never invent fake sample mods when Documents/mods/ is empty")
 
         let imported = try model.importMod(from: sourcePack)
-        XCTAssertEqual(imported.name, "HDPack")
+        XCTAssertEqual(imported.itemName, "HDPack.dusk")
         XCTAssertEqual(model.mods.count, 1)
         XCTAssertTrue(fm.fileExists(atPath: modsDir.appendingPathComponent("HDPack.dusk").path))
 
         // Fresh PlayerModel discovers the real installed mod on disk.
         let reloaded = PlayerModel(guest: MockDusklightGuest(), modsDirectoryURL: modsDir, defaults: defaults)
+        // Launch discovery runs off the main thread.
+        let discoverDeadline = Date().addingTimeInterval(10)
+        while reloaded.mods.isEmpty && Date() < discoverDeadline { try? await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertEqual(reloaded.mods.map(\.name), ["HDPack"])
 
-        // Removing deletes the file from disk.
-        reloaded.removeMod(id: imported.id)
+        // Removing deletes the file from disk (also off the main thread).
+        reloaded.removeMod(id: "HDPack.dusk")
+        let removeDeadline = Date().addingTimeInterval(10)
+        while reloaded.isModOperationInProgress && Date() < removeDeadline { try? await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(reloaded.mods.isEmpty)
         XCTAssertFalse(fm.fileExists(atPath: modsDir.appendingPathComponent("HDPack.dusk").path))
 

@@ -45,6 +45,44 @@ endfunction()
 dusk_apply_submodule_patch(extern/aurora platforms/visionos/patches/aurora-visionos.patch)
 dusk_apply_submodule_patch(extern/borealis platforms/visionos/patches/borealis-visionos.patch)
 
+# Apply a local patch to Dawn's fetched (non-git) sources. Idempotent.
+function(dusk_apply_dawn_patch patch_file)
+    set(dawn_src "${CMAKE_BINARY_DIR}/_deps/dawn-src")
+    if (NOT EXISTS "${dawn_src}/src/dawn/native/metal/UtilsMetal.mm")
+        return()
+    endif()
+    find_package(Git QUIET)
+    if (NOT GIT_FOUND)
+        message(WARNING "Git not found; cannot apply ${patch_file}")
+        return()
+    endif()
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} apply --reverse --check "${CMAKE_CURRENT_SOURCE_DIR}/${patch_file}"
+        WORKING_DIRECTORY "${dawn_src}"
+        RESULT_VARIABLE already_applied
+        OUTPUT_QUIET ERROR_QUIET)
+    if (already_applied EQUAL 0)
+        return()
+    endif()
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} apply --check "${CMAKE_CURRENT_SOURCE_DIR}/${patch_file}"
+        WORKING_DIRECTORY "${dawn_src}"
+        RESULT_VARIABLE can_apply
+        OUTPUT_QUIET ERROR_VARIABLE apply_err)
+    if (NOT can_apply EQUAL 0)
+        message(FATAL_ERROR "Cannot apply ${patch_file} to Dawn: ${apply_err}")
+    endif()
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} apply "${CMAKE_CURRENT_SOURCE_DIR}/${patch_file}"
+        WORKING_DIRECTORY "${dawn_src}"
+        RESULT_VARIABLE applied
+        ERROR_VARIABLE apply_err)
+    if (NOT applied EQUAL 0)
+        message(FATAL_ERROR "Failed to apply ${patch_file} to Dawn: ${apply_err}")
+    endif()
+    message(STATUS "Applied ${patch_file}")
+endfunction()
+
 include(extern/borealis/cmake/DetectVersion.cmake)
 borealis_detect_version()
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
@@ -118,6 +156,10 @@ set(AURORA_ENABLE_CARD ON CACHE BOOL "Enable CARD API support" FORCE)
 set(AURORA_ENABLE_THP ON CACHE BOOL "Enable THP decoder" FORCE)
 set(AURORA_ENABLE_RMLUI ON CACHE BOOL "Enable RmlUi UI support" FORCE)
 add_subdirectory(extern/aurora EXCLUDE_FROM_ALL)
+if (VISIONOS OR CMAKE_SYSTEM_NAME STREQUAL "visionOS")
+    # Dawn's Metal backend only maps BC1-BC7 formats on macOS; visionOS needs them too.
+    dusk_apply_dawn_patch(platforms/visionos/patches/dawn-metal-bc-visionos.patch)
+endif ()
 target_compile_definitions(aurora_mtx PRIVATE MTX_USE_PS=1)
 
 add_subdirectory(extern/borealis EXCLUDE_FROM_ALL)

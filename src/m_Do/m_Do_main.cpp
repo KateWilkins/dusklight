@@ -87,6 +87,9 @@ extern "C" {
 // Implemented in the visionOS bridge (platforms/visionos/Bridge). Only called when embedded.
 int dusk_vision_bridge_acquire_write_slot(void);
 void dusk_vision_bridge_publish_pair(int slot, int stereo);
+// Runs mod/texture-pack commands queued by the visionOS UI on the engine thread.
+void dusk_vision_bridge_pump_engine_commands(void);
+void dusk_vision_bridge_engine_commands_shutdown(void);
 }
 
 #include "d/actor/d_a_movie_player.h"
@@ -164,6 +167,9 @@ AuroraInfo auroraInfo;
 
 bool launchUILoop() {
     while (dusk::IsRunning && !dusk::IsGameLaunched) {
+        if (g_visionEmbeddedMode.load(std::memory_order_acquire)) {
+            dusk_vision_bridge_pump_engine_commands();
+        }
         const AuroraEvent* event = aurora_update();
         while (event != nullptr && event->type != AURORA_NONE) {
             switch (event->type) {
@@ -244,6 +250,9 @@ void main01(void) {
     dusk::game_clock::initialize();
 
     do {
+        if (g_visionEmbeddedMode.load(std::memory_order_acquire)) {
+            dusk_vision_bridge_pump_engine_commands();
+        }
         // 1. Update Window Events
         const AuroraEvent* event = aurora_update();
         while (true) {
@@ -485,6 +494,9 @@ void main01(void) {
     } while (dusk::IsRunning);
 
     exit:;
+    if (g_visionEmbeddedMode.load(std::memory_order_acquire)) {
+        dusk_vision_bridge_engine_commands_shutdown();
+    }
     dusk::mods::ModLoader::instance().shutdown();
     dusk::ui::shutdown();
 }
@@ -672,6 +684,17 @@ int game_main(int argc, char* argv[]) {
         return 0;
     }
     mainCalled = true;
+
+    // Shuts the visionOS engine command queue down on every exit path from game_main
+    // (normal main01 exit, AURORA_EXIT during the prelaunch launchUILoop, BACKEND_NULL),
+    // so UI commands never wait on an engine thread that has gone away.
+    struct VisionEngineCommandShutdownGuard {
+        ~VisionEngineCommandShutdownGuard() {
+            if (g_visionEmbeddedMode.load(std::memory_order_acquire)) {
+                dusk_vision_bridge_engine_commands_shutdown();
+            }
+        }
+    } visionEngineCommandShutdownGuard;
 
     cxxopts::ParseResult parsed_arg_options;
     borealis::cli::StandardOptions standardOptions;
@@ -1221,3 +1244,243 @@ void dusklight_vision_request_stop(void) {
     g_visionStopRequested.store(true, std::memory_order_release);
 }
 }
+
+// ---------------------------------------------------------------------------
+// visionOS: mod / texture pack commands queued by the UI and run on the engine thread.
+#include "../../platforms/visionos/Bridge/DusklightVisionBridge.h"
+
+#include "dusk/mods/loader/loader.hpp"
+
+#include <deque>
+#include <memory>
+
+namespace {
+
+enum class EngineCommandKind { ReloadTextures, TextureCount, SetModEnabled, GetModState };
+
+struct EngineCommand {
+    EngineCommandKind kind;
+    std::string modId;
+    bool enabled = false;
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    // Set by the waiter (under mutex) when it gives up on timeout; the engine thread then
+    // skips the command if it has not started executing it.
+    bool abandoned = false;
+    DuskVisionEngineCommandResult result = DUSK_VISION_CMD_FAILED;
+    uint64_t registrationCount = 0;
+    bool enabledInSettings = false;
+    DuskVisionModState modState{false, true, false};
+};
+
+std::mutex g_engineCommandMutex;
+std::deque<std::shared_ptr<EngineCommand>> g_engineCommands;
+// True between the first pump on the engine thread and engine shutdown.
+bool g_engineCommandsActive = false;
+
+std::string modEnabledKey(const std::string& id) {
+    return "mod." + dusk::mods::escape_mod_id_for_config(id) + ".enabled";
+}
+
+void fillModState(const std::string& id, DuskVisionModState& out) {
+    auto& loader = dusk::mods::ModLoader::instance();
+    if (const dusk::mods::LoadedMod* mod = loader.find_mod(id)) {
+        out.loaded = true;
+        out.enabled = mod->is_enabled();
+        out.active = mod->active;
+        return;
+    }
+    out.loaded = false;
+    out.active = false;
+    out.enabled = true;
+    if (auto stored = dusk::config::get_unregistered_value(modEnabledKey(id))) {
+        if (stored->is_boolean()) {
+            out.enabled = stored->get<bool>();
+        }
+    }
+}
+
+void runEngineCommand(EngineCommand& cmd) {
+    switch (cmd.kind) {
+    case EngineCommandKind::ReloadTextures:
+        dusk::texture_replacements::reload();
+        cmd.registrationCount = dusk::texture_replacements::registration_count();
+        cmd.enabledInSettings = dusk::texture_replacements::enabled_in_settings();
+        cmd.result = DUSK_VISION_CMD_OK;
+        break;
+    case EngineCommandKind::TextureCount:
+        cmd.registrationCount = dusk::texture_replacements::registration_count();
+        cmd.enabledInSettings = dusk::texture_replacements::enabled_in_settings();
+        cmd.result = DUSK_VISION_CMD_OK;
+        break;
+    case EngineCommandKind::SetModEnabled: {
+        auto& loader = dusk::mods::ModLoader::instance();
+        if (loader.find_mod(cmd.modId) != nullptr) {
+            if (cmd.enabled) {
+                loader.request_enable(cmd.modId);
+            } else {
+                loader.request_disable(cmd.modId);
+            }
+            // request_enable/disable only change the cvar; persist it now rather than relying
+            // on the debounced mod-config flush.
+            dusk::config::save();
+            fillModState(cmd.modId, cmd.modState);
+            cmd.result = DUSK_VISION_CMD_OK;
+        } else if (dusk::config::set_unregistered_value(modEnabledKey(cmd.modId), cmd.enabled)) {
+            fillModState(cmd.modId, cmd.modState);
+            cmd.result = DUSK_VISION_CMD_OK;
+        } else {
+            // Registered without a LoadedMod: do not guess, report failure.
+            fillModState(cmd.modId, cmd.modState);
+            cmd.result = DUSK_VISION_CMD_FAILED;
+        }
+        break;
+    }
+    case EngineCommandKind::GetModState:
+        fillModState(cmd.modId, cmd.modState);
+        cmd.result = DUSK_VISION_CMD_OK;
+        break;
+    }
+}
+
+DuskVisionEngineCommandResult submitEngineCommand(const std::shared_ptr<EngineCommand>& cmd, double timeoutSeconds) {
+    {
+        std::scoped_lock lock(g_engineCommandMutex);
+        if (!g_engineCommandsActive) {
+            return DUSK_VISION_CMD_ENGINE_NOT_RUNNING;
+        }
+        g_engineCommands.push_back(cmd);
+    }
+    std::unique_lock lock(cmd->mutex);
+    const auto timeout = std::chrono::duration<double>(timeoutSeconds > 0 ? timeoutSeconds : 10.0);
+    if (!cmd->cv.wait_for(lock, std::chrono::duration_cast<std::chrono::milliseconds>(timeout), [&] { return cmd->done; })) {
+        // Mark abandoned while still holding cmd->mutex, which the pump also holds while it
+        // checks the flag and runs the command, so a command that has not started is skipped.
+        cmd->abandoned = true;
+        lock.unlock();
+        // Best-effort removal from the queue (lock order: never take the queue mutex while
+        // holding cmd->mutex, the pump takes them the other way round).
+        bool active;
+        {
+            std::scoped_lock qlock(g_engineCommandMutex);
+            active = g_engineCommandsActive;
+            for (auto it = g_engineCommands.begin(); it != g_engineCommands.end(); ++it) {
+                if (*it == cmd) {
+                    g_engineCommands.erase(it);
+                    break;
+                }
+            }
+        }
+        return active ? DUSK_VISION_CMD_TIMEOUT : DUSK_VISION_CMD_ENGINE_NOT_RUNNING;
+    }
+    return cmd->result;
+}
+
+}  // namespace
+
+extern "C" {
+
+void dusk_vision_bridge_pump_engine_commands(void) {
+    std::deque<std::shared_ptr<EngineCommand>> batch;
+    {
+        std::scoped_lock lock(g_engineCommandMutex);
+        g_engineCommandsActive = true;
+        batch.swap(g_engineCommands);
+    }
+    for (auto& cmd : batch) {
+        std::scoped_lock lock(cmd->mutex);
+        if (cmd->abandoned || cmd->done) {
+            // The waiter timed out before this command started: do not apply it late.
+            continue;
+        }
+        try {
+            runEngineCommand(*cmd);
+        } catch (const std::exception& e) {
+            DuskLog.error("visionOS engine command failed: {}", e.what());
+            cmd->result = DUSK_VISION_CMD_FAILED;
+        } catch (...) {
+            cmd->result = DUSK_VISION_CMD_FAILED;
+        }
+        cmd->done = true;
+        cmd->cv.notify_all();
+    }
+}
+
+void dusk_vision_bridge_engine_commands_shutdown(void) {
+    std::deque<std::shared_ptr<EngineCommand>> pending;
+    {
+        std::scoped_lock lock(g_engineCommandMutex);
+        g_engineCommandsActive = false;
+        pending.swap(g_engineCommands);
+    }
+    for (auto& cmd : pending) {
+        std::scoped_lock lock(cmd->mutex);
+        cmd->result = DUSK_VISION_CMD_ENGINE_NOT_RUNNING;
+        cmd->done = true;
+        cmd->cv.notify_all();
+    }
+}
+
+bool dusk_vision_bridge_engine_commands_available(void) {
+    std::scoped_lock lock(g_engineCommandMutex);
+    return g_engineCommandsActive;
+}
+
+DuskVisionEngineCommandResult dusk_vision_bridge_reload_texture_replacements(
+    uint64_t* outRegistrationCount, bool* outEnabledInSettings, double timeoutSeconds) {
+    auto cmd = std::make_shared<EngineCommand>();
+    cmd->kind = EngineCommandKind::ReloadTextures;
+    const auto result = submitEngineCommand(cmd, timeoutSeconds);
+    if (result == DUSK_VISION_CMD_OK) {
+        std::scoped_lock lock(cmd->mutex);
+        if (outRegistrationCount) *outRegistrationCount = cmd->registrationCount;
+        if (outEnabledInSettings) *outEnabledInSettings = cmd->enabledInSettings;
+    }
+    return result;
+}
+
+DuskVisionEngineCommandResult dusk_vision_bridge_texture_replacement_count(
+    uint64_t* outRegistrationCount, bool* outEnabledInSettings, double timeoutSeconds) {
+    auto cmd = std::make_shared<EngineCommand>();
+    cmd->kind = EngineCommandKind::TextureCount;
+    const auto result = submitEngineCommand(cmd, timeoutSeconds);
+    if (result == DUSK_VISION_CMD_OK) {
+        std::scoped_lock lock(cmd->mutex);
+        if (outRegistrationCount) *outRegistrationCount = cmd->registrationCount;
+        if (outEnabledInSettings) *outEnabledInSettings = cmd->enabledInSettings;
+    }
+    return result;
+}
+
+DuskVisionEngineCommandResult dusk_vision_bridge_set_mod_enabled(
+    const char* modId, bool enabled, DuskVisionModState* outState, double timeoutSeconds) {
+    if (!modId || modId[0] == '\0') return DUSK_VISION_CMD_FAILED;
+    auto cmd = std::make_shared<EngineCommand>();
+    cmd->kind = EngineCommandKind::SetModEnabled;
+    cmd->modId = modId;
+    cmd->enabled = enabled;
+    const auto result = submitEngineCommand(cmd, timeoutSeconds);
+    if (result == DUSK_VISION_CMD_OK && outState) {
+        std::scoped_lock lock(cmd->mutex);
+        *outState = cmd->modState;
+    }
+    return result;
+}
+
+DuskVisionEngineCommandResult dusk_vision_bridge_get_mod_state(
+    const char* modId, DuskVisionModState* outState, double timeoutSeconds) {
+    if (!modId || modId[0] == '\0') return DUSK_VISION_CMD_FAILED;
+    auto cmd = std::make_shared<EngineCommand>();
+    cmd->kind = EngineCommandKind::GetModState;
+    cmd->modId = modId;
+    const auto result = submitEngineCommand(cmd, timeoutSeconds);
+    if (result == DUSK_VISION_CMD_OK && outState) {
+        std::scoped_lock lock(cmd->mutex);
+        *outState = cmd->modState;
+    }
+    return result;
+}
+
+} // extern "C"

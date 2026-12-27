@@ -469,7 +469,7 @@ struct FileImporterWindow: View {
         switch model.pendingImport {
         case .disc: return "Choose a Twilight Princess disc image (.iso / .rvz)"
         case .cloudFolder: return "Choose the cloud save folder"
-        case .mod, .none: return "Choose a mod (.dusk) or mod folder"
+        case .mod, .none: return "Choose a texture pack folder, mod folder, or .dusk archive"
         }
     }
 

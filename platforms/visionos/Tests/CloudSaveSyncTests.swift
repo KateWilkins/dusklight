@@ -315,4 +315,28 @@ final class CloudSaveSyncTests: XCTestCase {
         XCTAssertEqual(synced2?.pushed, [rel])
         XCTAssertEqual(try readString(root: cloudRoot, relativePath: rel), "SAVE_2_UPDATED")
     }
+
+    func testTexturePackDisabledAndModImportStagingAreNeverSynced() throws {
+        let ts = Date(timeIntervalSince1970: 1_700_005_000)
+        try writeFile(root: localRoot, relativePath: "texture_replacements_disabled/Pack/tex1_32x32_0123456789abcdef_5.dds", content: "TEX", mtime: ts)
+        try writeFile(root: localRoot, relativePath: ".mod-import-staging/ABC/Pack/tex1_32x32_0123456789abcdef_5.dds", content: "TEX", mtime: ts)
+        try writeFile(root: localRoot, relativePath: "mods/HenrikosTP4K_4.0d_4K/tex.dds", content: "TEX", mtime: ts)
+        try writeFile(root: cloudRoot, relativePath: "texture_replacements_disabled/CloudPack/a.dds", content: "CLOUD", mtime: ts)
+        try writeFile(root: cloudRoot, relativePath: ".mod-import-staging/DEF/x.dds", content: "CLOUD", mtime: ts)
+        try writeFile(root: localRoot, relativePath: "USA/Card A/01-GZ2E-gczelda2.gci", content: "REAL_SAVE", mtime: ts)
+
+        let discovered = CloudSaveSyncEngine.discoverSaveRelativePaths(in: localRoot, includeCloudPlaceholders: true)
+        XCTAssertEqual(discovered, ["USA/Card A/01-GZ2E-gczelda2.gci"])
+
+        let result = try CloudSaveSyncEngine.sync(enabled: true, localRoot: localRoot, cloudRoot: cloudRoot, backupRoot: backupRoot)
+        XCTAssertEqual(result.pushed, ["USA/Card A/01-GZ2E-gczelda2.gci"])
+        XCTAssertTrue(result.pulled.isEmpty)
+        // The cloud root only holds the files the test put there itself.
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cloudRoot.appendingPathComponent("texture_replacements_disabled").path), ["CloudPack"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cloudRoot.appendingPathComponent(".mod-import-staging").path), ["DEF"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cloudRoot.appendingPathComponent("mods").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: localRoot.appendingPathComponent("texture_replacements_disabled/CloudPack").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: localRoot.appendingPathComponent(".mod-import-staging/DEF").path))
+        XCTAssertEqual(try readString(root: cloudRoot, relativePath: "texture_replacements_disabled/CloudPack/a.dds"), "CLOUD")
+    }
 }

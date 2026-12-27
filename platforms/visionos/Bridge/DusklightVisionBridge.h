@@ -108,6 +108,61 @@ void dusk_vision_bridge_set_face_button_layout(int32_t mode);
 // texture_replacements/, mods/, Disc/, Screenshots/
 bool dusk_vision_bridge_ensure_mod_dirs(const char* documentsPath);
 
+
+// ---------------------------------------------------------------------------
+// Mod and texture pack management.
+//
+// dusk::texture_replacements::reload() and ModLoader enable/disable touch engine state that
+// is only safe to modify on the engine thread (the dusk wrapper's replacement group is not
+// locked, and config/ModLoader state has no mutex). While the engine runs, requests are queued
+// here and executed by dusk_vision_bridge_pump_engine_commands() on the engine thread, which
+// runs once per loop iteration (including while paused). The calling thread blocks until the
+// engine thread has run the command, so call these from a background thread, never the main
+// thread. When the engine is not running, texture reload is unnecessary (the next launch loads
+// the folders) and mod enable state is persisted directly in config.json.
+
+typedef enum DuskVisionEngineCommandResult {
+    DUSK_VISION_CMD_OK = 0,
+    // The engine is not running (never started, or already stopped).
+    DUSK_VISION_CMD_ENGINE_NOT_RUNNING = 1,
+    // The engine did not process the command within the timeout.
+    DUSK_VISION_CMD_TIMEOUT = 2,
+    DUSK_VISION_CMD_FAILED = 3,
+} DuskVisionEngineCommandResult;
+
+// True when the native engine thread is running and processing queued commands.
+bool dusk_vision_bridge_engine_commands_available(void);
+
+// Reloads Documents/texture_replacements on the engine thread.
+// outRegistrationCount receives the number of user registrations after the reload.
+// outEnabledInSettings receives whether game.enableTextureReplacements is on.
+DuskVisionEngineCommandResult dusk_vision_bridge_reload_texture_replacements(
+    uint64_t* outRegistrationCount, bool* outEnabledInSettings, double timeoutSeconds);
+
+// Reads the current user registration count without reloading (engine thread).
+DuskVisionEngineCommandResult dusk_vision_bridge_texture_replacement_count(
+    uint64_t* outRegistrationCount, bool* outEnabledInSettings, double timeoutSeconds);
+
+typedef struct DuskVisionModState {
+    // The mod id is loaded by ModLoader in this session.
+    bool loaded;
+    // Configured enabled state (mod.<escaped_id>.enabled, default true).
+    bool enabled;
+    // Currently active in the engine (loaded, enabled and not blocked by dependencies).
+    bool active;
+} DuskVisionModState;
+
+// Sets mod.<escaped_id>.enabled. If the mod is loaded, goes through ModLoader
+// request_enable/request_disable on the engine thread (lifecycle applies on the next tick and
+// the config is saved by the engine). If it is not loaded, the key is persisted in config.json
+// on the engine thread so the engine's own saves keep it. outState receives the state after.
+DuskVisionEngineCommandResult dusk_vision_bridge_set_mod_enabled(
+    const char* modId, bool enabled, DuskVisionModState* outState, double timeoutSeconds);
+
+// Reads a mod's state on the engine thread.
+DuskVisionEngineCommandResult dusk_vision_bridge_get_mod_state(
+    const char* modId, DuskVisionModState* outState, double timeoutSeconds);
+
 #ifdef __cplusplus
 }
 #endif

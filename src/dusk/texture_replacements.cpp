@@ -26,6 +26,14 @@ void reload() {
                  s_directoryGroup.registrations.size());
 }
 
+size_t registration_count() {
+    return s_directoryGroup.registrations.size();
+}
+
+bool enabled_in_settings() {
+    return getSettings().game.enableTextureReplacements.getValue();
+}
+
 void shutdown() {
     aurora::texture::unregister_replacements(s_directoryGroup);
     s_directoryGroup.registrations.clear();

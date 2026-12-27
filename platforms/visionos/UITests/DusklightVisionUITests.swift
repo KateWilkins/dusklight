@@ -211,4 +211,22 @@ final class DusklightVisionUITests: XCTestCase {
         assertGone(modsDone, "native: mods closes after switch")
         XCTAssertFalse(settingsDone.exists, "native: settings does not come back")
     }
+
+    /// The Mods panel shows separate Texture Packs and Mods sections, the engine texture status,
+    /// and the Import button.
+    func testModsPanelShowsTexturePackAndModSections() {
+        let modsBtn = app.buttons["inwindow.mode.mods"]
+        XCTAssertTrue(modsBtn.waitForExistence(timeout: 15))
+        modsBtn.tap()
+        let done = app.buttons["mods.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["mods.import"].waitForExistence(timeout: 5), "Import button")
+        let textureHeader = app.staticTexts["Texture Packs (Documents/texture_replacements)"]
+        XCTAssertTrue(textureHeader.waitForExistence(timeout: 5), "Texture Packs section")
+        XCTAssertTrue(app.staticTexts["Mods (Documents/mods)"].waitForExistence(timeout: 5), "Mods section")
+        XCTAssertTrue(app.staticTexts["mods.textures.engineCount"].waitForExistence(timeout: 5), "engine texture status")
+        XCTAssertFalse(app.progressIndicators["mods.import.progress"].exists, "no import progress while idle")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 10))
+    }
 }

@@ -215,6 +215,8 @@ public final class CloudSaveBookmarkStore: @unchecked Sendable {
 /// - Optional raw card mod sidecars: MemoryCard{A,B}.{USA,EUR,JAP}.raw.mods/*
 ///
 /// Never syncs disc images (.iso/.rvz/.gcm), texture_replacements/, shader caches, or config files.
+/// Also never syncs mods/, texture_replacements_disabled/, or .mod-import-staging/: only the save
+/// locations listed above are discovered, so these folders are excluded by construction.
 public enum CloudSaveSyncEngine {
     private static let regions = ["USA", "EUR", "JAP"]
     private static let cardSlots = ["Card A", "Card B"]

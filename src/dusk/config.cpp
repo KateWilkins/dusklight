@@ -566,6 +566,24 @@ void save() {
     }
 }
 
+bool set_unregistered_value(std::string_view name, const json& value) {
+    const std::string key{name};
+    if (RegisteredConfigVars.contains(key)) {
+        return false;
+    }
+    UnregisteredConfigVars.insert_or_assign(key, value);
+    save();
+    return true;
+}
+
+std::optional<json> get_unregistered_value(std::string_view name) {
+    const auto it = UnregisteredConfigVars.find(std::string{name});
+    if (it == UnregisteredConfigVars.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
 void ClearAllActionBindings(int port) {
     for (auto& actionBinding : getActionBinds() | std::views::values) {
         actionBinding.configVars->at(port).setValue(PAD_NATIVE_BUTTON_INVALID);

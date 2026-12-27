@@ -623,6 +623,39 @@ public final class PlayerModel {
     }
 
     public var modImportError: String?
+    /// Installed loose texture packs (Documents/texture_replacements and _disabled).
+    private(set) var texturePacks: [TexturePackInfo] = []
+    /// Installed packaged mods (Documents/mods: .dusk archives or folders with mod.json).
+    private(set) var packagedMods: [PackagedModInfo] = []
+    /// Folders/files in Documents/mods that Dusklight will not load as mods.
+    private(set) var unrecognizedModItems: [UnrecognizedItem] = []
+    /// Live progress of the current mod/texture pack import, nil when idle.
+    private(set) var modImportProgress: ModImportProgress?
+    /// True while a mod/texture pack import is running.
+    public var isImportingMod: Bool { modOperation == .importing }
+    /// True while any mod/texture pack operation (import, enable/disable, delete) runs.
+    /// Imports, toggles and deletes share this single guard and never run concurrently.
+    public private(set) var isModOperationInProgress: Bool = false
+    private var modOperation: ModOperationKind?
+    enum ModOperationKind { case importing, action }
+    /// Result of the last successful import, for the Mods screen.
+    public private(set) var modImportSummary: String?
+    /// User texture replacement registrations the engine reported after its last reload.
+    /// nil when the engine is not running.
+    public private(set) var engineTextureRegistrationCount: Int?
+    /// Whether game.enableTextureReplacements is on, as reported by the engine.
+    public private(set) var engineTextureReplacementsEnabled: Bool?
+    /// True while an enable/disable/delete is being applied.
+    public var modActionInProgress: Bool { modOperation == .action }
+    public private(set) var modActionError: String?
+    let modStore: ModFileStore
+    let modEngine: ModEngineControlling
+    private var modImportCancelled = false
+    /// Incremented on every refresh request and every applied inventory, so a slow background
+    /// scan can never overwrite a newer result.
+    private var inventoryRefreshRequest = 0
+    private var inventoryApplied = 0
+    private let modImportCancelLock = NSLock()
     public var discImportError: String?
 
     // MARK: - Face Button Layout
@@ -695,19 +728,33 @@ public final class PlayerModel {
         return "\(state) · pauses \(guest.pauseCount) · resumes \(guest.resumeCount) · mode \(renderMode.rawValue)"
     }
 
-    public init(
+    init(
         guest: DusklightEngineGuest = MockDusklightGuest(),
         initialMods: [ModEntry]? = nil,
         modsDirectoryURL: URL? = nil,
         documentsDirectoryURL: URL? = nil,
+        modEngine: ModEngineControlling? = nil,
         cloudSaveStore: CloudSaveBookmarkStore = CloudSaveBookmarkStore(),
         cloudSaveCoordinator: CloudSaveCoordinator? = nil,
         defaults: UserDefaults = .standard
     ) {
         self.guest = guest
         self.preferences = defaults
-        self.modsDirectoryURL = modsDirectoryURL ?? Self.defaultModsDirectoryURL()
-        self.documentsDirectory = documentsDirectoryURL ?? Self.defaultDocumentsDirectoryURL()
+        self.modsDirectoryURL = modsDirectoryURL
+            ?? (documentsDirectoryURL ?? Self.defaultDocumentsDirectoryURL()).appendingPathComponent("mods", isDirectory: true)
+        // Tests that only pass a mods directory keep everything under its parent folder.
+        let docsRoot = documentsDirectoryURL
+            ?? modsDirectoryURL?.deletingLastPathComponent()
+            ?? Self.defaultDocumentsDirectoryURL()
+        self.documentsDirectory = docsRoot
+        self.modStore = ModFileStore(documentsDirectory: docsRoot, modsDirectory: self.modsDirectoryURL)
+        if let modEngine {
+            self.modEngine = modEngine
+        } else if let native = guest as? NativeDusklightGuest {
+            self.modEngine = NativeModEngineController(bridge: { [weak native] in native?.bridgeHandle })
+        } else {
+            self.modEngine = NoEngineModController()
+        }
         if let rawDimming = defaults.string(forKey: Self.dimmingDefaultsKey),
            let restoredDimming = Dimming(rawValue: rawDimming) {
             self.dimming = restoredDimming
@@ -768,7 +815,7 @@ public final class PlayerModel {
            storedDist.isFinite {
             self.portalDistanceMeters = min(max(storedDist, 0.8), 3.0)
         }
-        self.mods = initialMods ?? Self.discoverInstalledMods(in: self.modsDirectoryURL)
+        self.mods = initialMods ?? []
         self.cloudSaveStore = cloudSaveStore
         self.cloudSaveCoordinator = cloudSaveCoordinator ?? CloudSaveCoordinator(store: cloudSaveStore)
         self.cloudSavesEnabled = cloudSaveStore.isEnabled
@@ -781,6 +828,9 @@ public final class PlayerModel {
         self.guest.applyMods(self.mods)
         self.guest.applyFaceButtonLayout(faceButtonLayout)
         statusFeedbackEnabled = true
+        // Clean interrupted-import leftovers once at launch, then read the installed items,
+        // both off the main thread.
+        refreshInstalledMods(cleanUpLeftovers: true)
     }
 
     /// Shows a short status message and clears it after about 2.5 seconds.
@@ -979,15 +1029,129 @@ public final class PlayerModel {
     public func finishModImport(_ result: Result<URL, Error>) {
         switch result {
         case .success(let url):
-            do {
-                _ = try importMod(from: url)
-                modImportError = nil
-            } catch {
-                modImportError = error.localizedDescription
-            }
+            beginModImport(from: url)
         case .failure(let error):
+            let nsError = error as NSError
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+                return
+            }
             modImportError = error.localizedDescription
         }
+    }
+
+    /// Classifies and copies a picked mod / texture pack off the main thread with live progress.
+    public func beginModImport(from url: URL) {
+        guard beginModOperation(.importing) else {
+            modImportError = "Another mod or texture pack operation is still in progress."
+            return
+        }
+        modImportError = nil
+        modImportSummary = nil
+        modImportCancelLock.lock(); modImportCancelled = false; modImportCancelLock.unlock()
+        modImportProgress = ModImportProgress(itemName: url.lastPathComponent, filesCopied: 0, totalFiles: 0, bytesCopied: 0, totalBytes: 0, phase: "Scanning")
+        let store = modStore
+        Task.detached(priority: .userInitiated) {
+            let outcome: Result<ModFileStore.ImportOutcome, Error>
+            do {
+                outcome = .success(try store.importItem(
+                    from: url,
+                    isCancelled: { [weak self] in
+                        guard let self else { return true }
+                        self.modImportCancelLock.lock(); defer { self.modImportCancelLock.unlock() }
+                        return self.modImportCancelled
+                    },
+                    progress: { p in
+                        // Delivered on the main queue in the order the copy produced them, and
+                        // never allowed to move backwards.
+                        DispatchQueue.main.async { [weak self] in
+                            MainActor.assumeIsolated {
+                                guard let self, self.isImportingMod else { return }
+                                if let current = self.modImportProgress,
+                                   p.phase == "Copying", current.phase == "Copying",
+                                   (p.filesCopied < current.filesCopied || p.bytesCopied < current.bytesCopied) {
+                                    return
+                                }
+                                self.modImportProgress = p
+                            }
+                        }
+                    }
+                ))
+            } catch {
+                outcome = .failure(error)
+            }
+            let reload = Self.reloadTexturesIfNeeded(outcome: outcome, engine: self.modEngine)
+            let inventory = store.discover()
+            await MainActor.run {
+                self.modImportProgress = nil
+                switch outcome {
+                case .success(let done):
+                    self.modImportError = nil
+                    let kindText: String
+                    switch done.kind {
+                    case .texturePack: kindText = "texture pack"
+                    case .modFolder, .duskArchive: kindText = "mod"
+                    }
+                    var summary = "Imported \(kindText) \(done.itemName): \(done.fileCount) file(s), \(Self.formatBytes(done.byteCount))."
+                    if done.kind == .texturePack {
+                        summary += " " + reload
+                    } else if self.modEngine.engineWasStarted && !self.modEngine.engineExited {
+                        summary += " Mods are scanned at launch, so it loads the next time the app starts."
+                    }
+                    if let warning = done.backupExclusionWarning {
+                        summary += " " + warning
+                    }
+                    self.modImportSummary = summary
+                case .failure(let error):
+                    if case ModStoreError.cancelled = error {
+                        self.modImportError = nil
+                        self.modImportSummary = "Import cancelled. Nothing was installed."
+                    } else {
+                        self.modImportError = error.localizedDescription
+                    }
+                }
+                self.applyInventory(inventory, textureCount: nil, texturesEnabled: nil)
+                self.endModOperation()
+                self.refreshEngineState()
+            }
+        }
+    }
+
+    public func cancelModImport() {
+        modImportCancelLock.lock(); modImportCancelled = true; modImportCancelLock.unlock()
+    }
+
+    /// Reloads user texture replacements on the engine thread if it is running and returns an
+    /// honest description of what the engine reported.
+    nonisolated static func reloadTexturesIfNeeded(outcome: Result<ModFileStore.ImportOutcome, Error>, engine: ModEngineControlling) -> String {
+        guard case .success(let done) = outcome, done.kind == .texturePack else { return "" }
+        return reloadTextureDescription(engine: engine)
+    }
+
+    nonisolated static func reloadTextureDescription(engine: ModEngineControlling) -> String {
+        guard engine.engineCommandsAvailable else {
+            if engine.engineWasStarted && !engine.engineExited {
+                return "The engine is starting; texture packs load when it finishes starting or on the next launch."
+            }
+            return "Texture packs load when the game starts."
+        }
+        let r = engine.reloadTextureReplacements(timeout: 30)
+        switch r.status {
+        case .ok:
+            if !r.enabledInSettings {
+                return "Texture replacements are turned off in the game's graphics settings, so the engine registered 0 textures."
+            }
+            return "Engine reloaded texture replacements: \(r.registrationCount) texture(s) registered."
+        case .engineNotRunning:
+            return "The engine stopped before textures could be reloaded; they load on the next launch."
+        case .timedOut:
+            return "The engine did not reload textures within 30 seconds."
+        case .failed:
+            return "The engine failed to reload textures."
+        }
+    }
+
+    nonisolated static func formatBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     public func finishDiscImport(_ result: Result<URL, Error>) {
@@ -1045,47 +1209,243 @@ public final class PlayerModel {
         }
     }
 
-    public func importMod(from url: URL) throws -> ModEntry {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+    /// Synchronous import (tests). Throws if the item is not a mod or texture pack or the copy
+    /// cannot be verified.
+    @discardableResult
+    func importMod(from url: URL) throws -> ModFileStore.ImportOutcome {
+        let outcome = try modStore.importItem(from: url)
+        applyInventory(modStore.discover(), textureCount: nil, texturesEnabled: nil)
+        refreshEngineState()
+        return outcome
+    }
 
-        let ext = url.pathExtension.lowercased()
-        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-        guard ext == "dusk" || isDir else {
-            throw NSError(domain: "DusklightVision", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Select a .dusk archive or a mod folder containing mod.json."
-            ])
-        }
+    /// Starts an exclusive mod/texture operation. Returns false if another is running.
+    private func beginModOperation(_ kind: ModOperationKind) -> Bool {
+        guard !isModOperationInProgress else { return false }
+        modOperation = kind
+        isModOperationInProgress = true
+        return true
+    }
 
-        let fm = FileManager.default
-        try fm.createDirectory(at: modsDirectoryURL, withIntermediateDirectories: true)
-        let destURL = modsDirectoryURL.appendingPathComponent(url.lastPathComponent)
-        if url.standardizedFileURL != destURL.standardizedFileURL {
-            if fm.fileExists(atPath: destURL.path) {
-                try fm.removeItem(at: destURL)
-            }
-            try fm.copyItem(at: url, to: destURL)
-        }
-
-        let entry = Self.modEntry(for: destURL)
-        mods = Self.discoverInstalledMods(in: modsDirectoryURL)
-        guest.applyMods(mods)
-        statusToast = "Imported mod: \(entry.name) (loads on next launch)"
-        return entry
+    private func endModOperation() {
+        modOperation = nil
+        isModOperationInProgress = false
     }
 
     public func removeMod(id: String) {
-        guard let target = mods.first(where: { $0.id == id }) else { return }
-        if let path = target.path {
-            try? FileManager.default.removeItem(at: path)
-        }
-        mods.removeAll { $0.id == id }
-        guest.applyMods(mods)
-        statusToast = "Removed mod: \(target.name)"
+        deletePackagedMod(id: id)
     }
 
-    public func refreshInstalledMods() {
-        mods = Self.discoverInstalledMods(in: modsDirectoryURL)
+    /// Re-reads installed packs/mods from disk on a background task (walking a multi-GB pack
+    /// must not block the UI), then updates the lists on the main thread.
+    public func refreshInstalledMods(cleanUpLeftovers: Bool = false) {
+        let store = modStore
+        inventoryRefreshRequest += 1
+        let request = inventoryRefreshRequest
+        Task.detached(priority: .userInitiated) {
+            // Never while an import is staging files.
+            if cleanUpLeftovers { store.cleanUpStaging() }
+            let inventory = store.discover()
+            await MainActor.run {
+                guard request > self.inventoryApplied else { return }
+                self.inventoryApplied = request
+                self.applyInventory(inventory, textureCount: self.engineTextureRegistrationCount, texturesEnabled: self.engineTextureReplacementsEnabled)
+                self.refreshEngineState()
+            }
+        }
+    }
+
+    /// Asks the running engine (on its own thread) for the registered texture count and mod states.
+    private func refreshEngineState() {
+        let engine = modEngine
+        guard engine.engineCommandsAvailable else {
+            engineTextureRegistrationCount = nil
+            engineTextureReplacementsEnabled = nil
+            return
+        }
+        let ids = packagedMods.compactMap { $0.manifest?.id }
+        Task.detached(priority: .userInitiated) {
+            let t = engine.textureReplacementCount(timeout: 10)
+            var states: [String: ModEngineStateOutcome] = [:]
+            for id in ids {
+                let st = engine.modState(id: id, timeout: 10)
+                if st.status == .ok { states[id] = st }
+            }
+            await MainActor.run {
+                guard engine.engineCommandsAvailable else { return }
+                if t.status == .ok {
+                    self.engineTextureRegistrationCount = t.registrationCount
+                    self.engineTextureReplacementsEnabled = t.enabledInSettings
+                }
+                for i in self.packagedMods.indices {
+                    guard let id = self.packagedMods[i].manifest?.id, let st = states[id] else { continue }
+                    self.packagedMods[i].loadedInEngine = st.loaded
+                    self.packagedMods[i].activeInEngine = st.active
+                    if st.loaded { self.packagedMods[i].enabled = st.enabled }
+                }
+            }
+        }
+    }
+
+    private func applyInventory(_ inventory: ModInventory, textureCount: Int?, texturesEnabled: Bool?) {
+        // Anything scanned before this point is stale.
+        inventoryApplied = max(inventoryApplied, inventoryRefreshRequest)
+        texturePacks = inventory.texturePacks
+        packagedMods = inventory.mods
+        unrecognizedModItems = inventory.unrecognizedMods
+        mods = inventory.mods.map(Self.modEntry(for:))
+        engineTextureRegistrationCount = textureCount
+        engineTextureReplacementsEnabled = texturesEnabled
+    }
+
+    /// Number of installed mods and texture packs, for the Settings row.
+    var installedModAndPackCount: Int {
+        packagedMods.count + texturePacks.count
+    }
+
+    public func setTexturePack(id: String, enabled: Bool) {
+        performModAction({ store in
+            try store.setTexturePack(named: id, enabled: enabled)
+            return "Texture pack \(id) \(enabled ? "enabled" : "disabled")."
+        }, engineWork: { engine in Self.reloadTextureDescription(engine: engine) })
+    }
+
+    public func deleteTexturePack(id: String) {
+        performModAction({ store in
+            try store.deleteTexturePack(named: id)
+            return "Deleted texture pack \(id)."
+        }, engineWork: { engine in Self.reloadTextureDescription(engine: engine) })
+    }
+
+    public func setPackagedMod(id: String, enabled: Bool) {
+        guard !isModOperationInProgress else { return }
+        let engine = modEngine
+        // The manifest is looked up on disk inside the background action, not in the cached
+        // list, which may not have been refreshed yet.
+        let lookup: @Sendable (ModFileStore) throws -> ModManifest = { store in
+            guard let manifest = store.discover().mods.first(where: { $0.id == id })?.manifest else {
+                throw ModStoreError.copyFailed("\(id) has no readable mod.json, so it cannot be enabled or disabled.")
+            }
+            return manifest
+        }
+        if engine.engineCommandsAvailable {
+            performModAction({ store in
+                "Updating \(try lookup(store).name)…"
+            }, engineWork: { engine in
+                let manifest = try lookup(self.modStore)
+                let r = engine.setModEnabled(id: manifest.id, enabled: enabled, timeout: 30)
+                switch r.status {
+                case .ok:
+                    if r.loaded {
+                        return "\(manifest.name) \(enabled ? "enabled" : "disabled")."
+                    }
+                    return "\(manifest.name) \(enabled ? "enabled" : "disabled") in config.json. It is not loaded in this session, so this applies the next time the app starts."
+                case .engineNotRunning:
+                    throw ModStoreError.copyFailed("The engine stopped before \(manifest.name) could be changed. Try again.")
+                case .timedOut:
+                    throw ModStoreError.copyFailed("The engine did not apply the change to \(manifest.name) within 30 seconds.")
+                case .failed:
+                    throw ModStoreError.copyFailed("The engine could not change \(manifest.name).")
+                }
+            })
+            return
+        }
+        if engine.engineWasStarted && !engine.engineExited {
+            modActionError = "The engine is still starting. Try again in a moment."
+            return
+        }
+        performModAction { store in
+            let manifest = try lookup(store)
+            try store.writeModEnabledToConfig(id: manifest.id, enabled: enabled)
+            return "\(manifest.name) \(enabled ? "enabled" : "disabled"). Applies when the game starts."
+        }
+    }
+
+    public func deletePackagedMod(id: String) {
+        performModAction { store in
+            guard let mod = store.discover().mods.first(where: { $0.id == id }) else {
+                throw ModStoreError.copyFailed("\(id) is no longer installed.")
+            }
+            try store.deleteMod(at: mod.url)
+            return "Deleted mod \(mod.manifest?.name ?? id). A mod loaded in this session stays loaded until the app restarts."
+        }
+    }
+
+    public func deleteUnrecognizedModItem(id: String) {
+        performModAction { store in
+            guard let item = store.discover().unrecognizedMods.first(where: { $0.id == id }) else {
+                throw ModStoreError.copyFailed("\(id) is no longer present.")
+            }
+            try store.deleteUnrecognized(at: item.url)
+            return "Deleted \(id)."
+        }
+    }
+
+    /// Runs a filesystem change and the disk re-scan on a background task (deleting a multi-GB
+    /// pack must not block the UI), updates the lists on the main thread, then does any
+    /// engine-thread work. Exclusive with imports and other mod actions.
+    private func performModAction(
+        _ change: @escaping @Sendable (ModFileStore) throws -> String,
+        engineWork: (@Sendable (ModEngineControlling) throws -> String?)? = nil
+    ) {
+        guard beginModOperation(.action) else { return }
+        modActionError = nil
+        let store = modStore
+        let engine = modEngine
+        Task.detached(priority: .userInitiated) {
+            var message: String?
+            var changeError: String?
+            do {
+                message = try change(store)
+            } catch {
+                changeError = error.localizedDescription
+            }
+            var extra: String?
+            var failure: String?
+            if changeError == nil, let engineWork {
+                do {
+                    extra = try engineWork(engine)
+                } catch {
+                    failure = error.localizedDescription
+                }
+            }
+            let inventory = store.discover()
+            let msg = message
+            let ce = changeError
+            let e = extra
+            let f = failure
+            await MainActor.run {
+                self.applyInventory(inventory, textureCount: self.engineTextureRegistrationCount, texturesEnabled: self.engineTextureReplacementsEnabled)
+                if let ce {
+                    self.modActionError = ce
+                } else if let msg {
+                    if let f {
+                        // Do not leave a stale "Updating …" (or success text) when the engine failed.
+                        self.modActionError = f
+                        self.modImportSummary = nil
+                    } else if let e {
+                        self.modImportSummary = msg + " " + e
+                    } else {
+                        self.modImportSummary = msg
+                    }
+                }
+                self.endModOperation()
+                self.refreshEngineState()
+            }
+        }
+    }
+
+    private static func modEntry(for mod: PackagedModInfo) -> ModEntry {
+        ModEntry(
+            id: mod.id,
+            name: mod.manifest?.name ?? mod.id,
+            version: mod.manifest?.version ?? "",
+            author: mod.manifest?.author ?? "",
+            description: mod.manifest?.description ?? (mod.manifestError ?? ""),
+            kind: .assetOverlay,
+            enabled: mod.enabled,
+            path: mod.url
+        )
     }
 
     /// Synchronous import used at launch (and by tests). A disc already inside the app's
@@ -1211,41 +1571,6 @@ public final class PlayerModel {
         return docs.appendingPathComponent("mods", isDirectory: true)
     }
 
-    public static func discoverInstalledMods(in directory: URL) -> [ModEntry] {
-        let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
-        return items
-            .filter { url in
-                let ext = url.pathExtension.lowercased()
-                let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                return ext == "dusk" || isDir
-            }
-            .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
-            .map { Self.modEntry(for: $0) }
-    }
-
-    private static func modEntry(for url: URL) -> ModEntry {
-        let name = url.deletingPathExtension().lastPathComponent
-        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-        let ext = url.pathExtension.lowercased()
-        let kind: ModKind = (ext == "dusk") ? .assetOverlay : .texturePack
-        return ModEntry(
-            id: "installed.\(url.lastPathComponent.lowercased())",
-            name: name,
-            version: "Installed",
-            author: isDir ? "Mod Folder" : ".dusk Archive",
-            description: "Loaded from Documents/mods/\(url.lastPathComponent)",
-            kind: kind,
-            enabled: true,
-            path: url
-        )
-    }
 }
 
 /// Copies a user-picked disc image into the app container so it stays readable after the
