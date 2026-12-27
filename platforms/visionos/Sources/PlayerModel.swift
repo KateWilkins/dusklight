@@ -7,8 +7,6 @@ public enum SceneID {
     public static let portal = "portal"
     /// One-frame mixed ImmersiveSpace used only to read the headset's real IPD.
     public static let ipdProbe = "ipd-probe"
-    /// Flat utility window that hosts the system Files picker in front of the Play window.
-    public static let fileImporter = "file-importer"
 }
 
 public enum PlayMode: String, Equatable, Sendable, Identifiable {
@@ -589,9 +587,9 @@ public final class PlayerModel {
         set { mode = newValue ?? .play }
     }
 
-    /// Set when the + (mods) or disc import button asks for a file importer.
-    /// The importer is presented by the Play window, and only after the sheet has closed,
-    /// so the importer is never nested inside the sheet.
+    /// Set when the + (mods), disc import or cloud folder button asks for a file importer.
+    /// The importer is presented from the centred panel ornament, and the panel that asked
+    /// for it stays open behind it.
     public private(set) var pendingImport: ImportRequest?
     /// Sheet to bring back once the importer finishes or is cancelled.
     private var sheetAfterImport: PlayMode?
@@ -853,28 +851,31 @@ public final class PlayerModel {
         mode = .play
     }
 
-    /// Called by the + button in the mods sheet: close the sheet, then import.
+    /// Called by the + button in the mods panel: open the mod picker in front of it.
     public func requestModImport() {
         sheetAfterImport = .mods
         pendingImport = .mod
         modImportError = nil
-        mode = .play
+        // Keep the panel open: the picker is presented from the panel ornament, in front of it.
+        importerPresented = true
     }
 
-    /// Called by the import button in the disc setup sheet: close the sheet, then import.
+    /// Called by the import button in the disc setup panel: open the disc picker in front of it.
     public func requestDiscImport() {
         sheetAfterImport = .discSetup
         pendingImport = .disc
         discImportError = nil
-        mode = .play
+        // Keep the panel open: the picker is presented from the panel ornament, in front of it.
+        importerPresented = true
     }
 
-    /// Called by the Cloud Folder button in Settings: close the sheet, then open the folder picker.
+    /// Called by the Cloud Folder button in Settings: open the folder picker in front of it.
     public func requestCloudFolderImport() {
         sheetAfterImport = .settings
         pendingImport = .cloudFolder
         cloudSaveError = nil
-        mode = .play
+        // Keep the panel open: the picker is presented from the panel ornament, in front of it.
+        importerPresented = true
     }
 
     /// Called from the sheet's onDismiss, i.e. after the sheet is fully gone.
