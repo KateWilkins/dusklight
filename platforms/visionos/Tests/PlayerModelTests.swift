@@ -654,56 +654,70 @@ final class PlayerModelTests: XCTestCase {
         }
     }
 
-    func testDisplayedCurveFlattensWhileSheetsAndImportersCoverTheWindow() {
+    func testCurveStaysLiveWhilePanelsAndImportersAreOpen() {
         let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
         model.curved = true
         model.curveAmount = 0.75
-        XCTAssertFalse(model.presentationCoversPlayWindow)
-        XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
+        func assertLive(_ context: String) {
+            XCTAssertTrue(model.curved, context)
+            XCTAssertEqual(model.curveAmount, 0.75, accuracy: 1e-9, context)
+            XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9, "curve must stay live: \(context)")
+        }
+        assertLive("nothing open")
 
         for open in [model.openSettings, model.openMods, model.openDiscSetup] {
             open()
-            XCTAssertTrue(model.presentationCoversPlayWindow)
-            XCTAssertEqual(model.displayedCurveAmount, 0, "sheet must flatten the drawn curve")
+            XCTAssertNotNil(model.presentedSheet)
+            assertLive("panel open")
             model.closeSheet()
-            XCTAssertFalse(model.presentationCoversPlayWindow)
-            XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
+            XCTAssertNil(model.presentedSheet)
+            assertLive("panel closed")
         }
 
-        // Cloud-save folder picker: sheet closes, importer opens, sheet comes back, then closes.
-        model.openSettings()
-        model.requestCloudFolderImport()
-        XCTAssertTrue(model.presentationCoversPlayWindow, "gap before the importer opens")
-        XCTAssertEqual(model.displayedCurveAmount, 0)
-        model.sheetDidDismiss()
-        XCTAssertTrue(model.importerPresented)
-        XCTAssertEqual(model.displayedCurveAmount, 0, "folder picker must flatten the drawn curve")
-        model.importerPresented = false
-        model.finishImport(.failure(CocoaError(.userCancelled)))
-        model.importerDidDismiss()
-        XCTAssertEqual(model.mode, .settings)
-        XCTAssertEqual(model.displayedCurveAmount, 0, "settings sheet reopened after the picker")
-        model.closeSheet()
-        XCTAssertFalse(model.presentationCoversPlayWindow)
-        XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
-
-        // Disc importer gap and return.
-        model.openDiscSetup()
-        model.requestDiscImport()
-        XCTAssertEqual(model.displayedCurveAmount, 0)
-        model.sheetDidDismiss()
-        XCTAssertTrue(model.importerPresented)
-        XCTAssertEqual(model.displayedCurveAmount, 0)
-        model.importerPresented = false
-        model.importerDidDismiss()
-        model.closeSheet()
-        XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
-
-        // The saved preference itself is never changed by presentations.
-        XCTAssertTrue(model.curved)
-        XCTAssertEqual(model.curveAmount, 0.75, accuracy: 1e-9)
+        // Each importer: panel closes, picker opens, picker ends, panel comes back.
+        let flows: [(open: () -> Void, request: () -> Void, back: PlayMode)] = [
+            ({ model.openSettings() }, { model.requestCloudFolderImport() }, .settings),
+            ({ model.openMods() }, { model.requestModImport() }, .mods),
+            ({ model.openDiscSetup() }, { model.requestDiscImport() }, .discSetup),
+        ]
+        for flow in flows {
+            flow.open()
+            flow.request()
+            XCTAssertNil(model.presentedSheet)
+            assertLive("gap before the picker opens")
+            model.sheetDidDismiss()
+            XCTAssertTrue(model.importerPresented)
+            assertLive("file picker open")
+            model.importerPresented = false
+            model.finishImport(.failure(CocoaError(.userCancelled)))
+            model.importerDidDismiss()
+            XCTAssertEqual(model.mode, flow.back, "panel that asked for the picker comes back")
+            assertLive("panel reopened after the picker")
+            model.closeSheet()
+            assertLive("all closed")
+        }
 
         model.curved = false
         XCTAssertEqual(model.displayedCurveAmount, 0)
+    }
+
+    func testPictureWidthFollowsLivePlayWindowSize() {
+        let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        XCTAssertEqual(model.pictureWidth, 1280, "fallback before first layout")
+        model.playContentSize = CGSize(width: 1280, height: 720)
+        XCTAssertEqual(model.pictureWidth, 1280, accuracy: 1e-6)
+        model.playContentSize = CGSize(width: 2560, height: 1440)
+        XCTAssertEqual(model.pictureWidth, 2560, accuracy: 1e-6)
+
+        model.curved = true
+        model.curveAmount = 0.75
+        model.openSettings()
+        let wide = CurvedScreenGeometry.dialogForwardOffset(
+            width: model.pictureWidth, curved: true, curveAmount: CGFloat(model.displayedCurveAmount))
+        model.playContentSize = CGSize(width: 1280, height: 720)
+        let base = CurvedScreenGeometry.dialogForwardOffset(
+            width: model.pictureWidth, curved: true, curveAmount: CGFloat(model.displayedCurveAmount))
+        XCTAssertGreaterThan(wide, base, "dialog Z follows the live width while Settings is open")
+        XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
     }
 }

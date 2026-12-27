@@ -90,6 +90,19 @@ struct DusklightVisionApp: App {
         }
         .defaultSize(width: 1280, height: 720)
 
+        // Flat host window for the system Files picker (disc, mod, cloud-save folder).
+        // visionOS pins .fileImporter to its presenting window's modal plane, so it is
+        // presented from this separate flat utility panel, which visionOS places in front
+        // of the Play window, instead of from the curved Play window. Opened only while a
+        // picker is requested; never launched or restored on its own.
+        Window("File Picker", id: SceneID.fileImporter) {
+            FileImporterWindow(model: model)
+        }
+        .defaultWindowPlacement { _, _ in WindowPlacement(.utilityPanel) }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowResizability(.contentSize)
+
         ImmersiveSpace(id: SceneID.portal) {
             CompositorLayer(configuration: PortalLayerConfiguration()) { layerRenderer in
                 let renderer = PortalShellRenderer(layerRenderer: layerRenderer, model: model)
@@ -115,6 +128,7 @@ struct PlayWindow: View {
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.scenePhase) private var scenePhase
     /// Which ImmersiveSpace this window currently has open, if any.
     private enum OpenSpace { case none, portal, ipdProbe }
@@ -133,16 +147,15 @@ struct PlayWindow: View {
     /// Curved, the left and right edges bend forward by the sagitta, so the top-left FPS badge
     /// (and the bottom-left UI-test controls) move forward by that edge depth plus a small
     /// clearance and stay just ahead of the curved left edge, like the bottom status items.
+    /// The depth comes from the live picture width and the curvature actually drawn.
     private var overlayZ: CGFloat {
         let flat = CGFloat(metrics.convert(0.001, from: .meters)) + PlayLayout.overlayStandoff
         // The 3D Portal placeholder replaces the curved picture, so there is no curved edge then.
-        // While a sheet or file importer covers the window the picture is drawn flat, so the
-        // badge follows the curvature actually drawn (model.displayedCurveAmount).
         let curvedPictureShowing = model.displayedCurveAmount > 0
             && model.renderMode != .immersivePortal
             && !model.portalRendererActive
         let forward = CurvedScreenGeometry.edgeOverlayForwardOffset(
-            width: 1280,
+            width: model.pictureWidth,
             curved: curvedPictureShowing,
             curveAmount: CGFloat(model.displayedCurveAmount)
         )
@@ -152,12 +165,25 @@ struct PlayWindow: View {
     /// Flat screen: pull the ornament back by the distance visionOS floats it forward.
     /// Curved: the left edge comes forward, so the pull-back shrinks as the curve grows.
     private var trayZ: CGFloat {
-        // Follow the curvature actually drawn, so the tray returns to the flat edge while a
-        // sheet or file importer flattens the picture.
         guard model.displayedCurveAmount > 0 else { return -PlayLayout.trayStandoff }
-        let dz = CurvedScreenGeometry.trayFollow(width: 1280, curveAmount: CGFloat(model.displayedCurveAmount)).dz
+        let dz = CurvedScreenGeometry.trayFollow(width: model.pictureWidth, curveAmount: CGFloat(model.displayedCurveAmount)).dz
         let t = min(max(dz / PlayLayout.sceneDepth, 0), 1)
         return dz - PlayLayout.trayStandoff * (1 - t)
+    }
+
+    /// Forward offset for the centred dialog panel (Settings, Mods, Disc Setup): the curved
+    /// edge depth plus the dialog clearance, so the panel stands in front of the front edge of
+    /// the live curve. 0 when flat or when the 3D Portal placeholder replaces the picture.
+    private var dialogForwardZ: CGFloat {
+        let curvedPictureShowing = model.displayedCurveAmount > 0
+            && model.renderMode != .immersivePortal
+            && !model.portalRendererActive
+        let forward = CurvedScreenGeometry.dialogForwardOffset(
+            width: model.pictureWidth,
+            curved: curvedPictureShowing,
+            curveAmount: CGFloat(model.displayedCurveAmount)
+        )
+        return min(forward, PlayLayout.sceneDepth)
     }
 
     private static let modImportTypes: [UTType] = [
@@ -170,14 +196,6 @@ struct PlayWindow: View {
         UTType(filenameExtension: "rvz") ?? .data,
         UTType(filenameExtension: "gcm") ?? .data
     ]
-
-    private var importerTypes: [UTType] {
-        switch model.pendingImport {
-        case .disc: return Self.discImportTypes
-        case .cloudFolder: return [.folder]
-        case .mod, .none: return Self.modImportTypes
-        }
-    }
 
     var body: some View {
         // Back-aligned in depth: the glass is the back face, and the picture, the FPS
@@ -213,6 +231,10 @@ struct PlayWindow: View {
             }
         }
         .frame(depth: PlayLayout.sceneDepth, alignment: .back)
+        // Live content size, so every curved Z offset follows the window as it is resized.
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            if model.playContentSize != size { model.playContentSize = size }
+        }
         // Claim gamepad presses for the Game Controller framework (SDL3 -> Aurora) so visionOS
         // does not turn them into pinches on whatever the player is looking at. Covers the
         // 2D/3D Window surface (StereoScreenView) and the 3D Portal placeholder.
@@ -232,25 +254,40 @@ struct PlayWindow: View {
                 // visionOS floats an ornament in front of its anchor; pull it back onto the glass plane.
                 .offset(z: trayZ)
         }
-        // One sheet for Settings, Mods and disc setup. Switching between them (e.g.
-        // Settings -> Mods) swaps the content inside the same presented sheet instead of
-        // dismissing one sheet modifier and presenting another.
-        .sheet(item: $model.presentedSheet, onDismiss: {
-            model.sheetDidDismiss()
-        }) { sheet in
-            PlaySheetContent(model: model, initial: sheet)
+        // Settings, Mods and Disc Setup are shown in a centred ornament, not a system sheet:
+        // visionOS pins a sheet to the window's modal plane, where the curved edges come
+        // forward through it, and gives no way to move it. An ornament honours .offset(z:),
+        // so the panel is placed in front of the curved edges while the curve stays live.
+        // The panel views are unchanged; their Done buttons call model.closeSheet().
+        // Switching between them (e.g. Settings -> Mods) swaps the content in place.
+        .ornament(
+            visibility: model.presentedSheet != nil ? .visible : .hidden,
+            attachmentAnchor: .scene(.center),
+            contentAlignment: .center
+        ) {
+            if let sheet = model.presentedSheet {
+                PlaySheetContent(model: model, initial: sheet)
+                    .glassBackgroundEffect()
+                    // Claim gamepad presses while a panel is open, as on the Play window.
+                    .handlesGameControllerEvents(matching: .gamepad)
+                    .offset(z: dialogForwardZ)
+            }
         }
-        // File importers live on the Play window, not inside a sheet. They open only
-        // after the requesting sheet has closed, and that sheet reopens afterwards.
-        .fileImporter(
-            isPresented: $model.importerPresented,
-            allowedContentTypes: importerTypes
-        ) { result in
-            model.finishImport(result)
+        // The ornament has no onDismiss. When a panel closes (Done, or to make way for a
+        // file picker) run the same follow-up the sheet's onDismiss ran.
+        .onChange(of: model.presentedSheet) { old, new in
+            if old != nil && new == nil {
+                model.sheetDidDismiss()
+            }
         }
+        // File pickers are presented by the separate flat File Picker window. They open only
+        // after the requesting panel has closed, and that panel reopens afterwards.
         .onChange(of: model.importerPresented) { _, presented in
-            if !presented {
+            if presented {
+                openWindow(id: SceneID.fileImporter)
+            } else {
                 model.importerDidDismiss()
+                dismissWindow(id: SceneID.fileImporter)
             }
         }
         .preferredSurroundingsEffect(model.dimming.effect)
@@ -293,6 +330,7 @@ struct PlayWindow: View {
                     await dismissImmersiveSpace()
                     openSpace = .none
                 }
+                dismissWindow(id: SceneID.fileImporter)
                 dismissWindow(id: SceneID.play)
                 try? await Task.sleep(for: .milliseconds(50))
                 exit(0)
@@ -401,7 +439,74 @@ struct PlayWindow: View {
     }
 }
 
-/// Picks the content of the single Play-window sheet from the model.
+/// Content of the flat File Picker utility window. Hosts the system Files picker for the
+/// disc, mod, or cloud-save folder import that asked for it, and closes the window's part of
+/// the flow through the same model calls the Play window used before.
+struct FileImporterWindow: View {
+    @Bindable var model: PlayerModel
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    private static let modImportTypes: [UTType] = [
+        UTType(filenameExtension: "dusk") ?? .zip,
+        .folder
+    ]
+
+    private static let discImportTypes: [UTType] = [
+        UTType(filenameExtension: "iso") ?? .data,
+        UTType(filenameExtension: "rvz") ?? .data,
+        UTType(filenameExtension: "gcm") ?? .data
+    ]
+
+    private var importerTypes: [UTType] {
+        switch model.pendingImport {
+        case .disc: return Self.discImportTypes
+        case .cloudFolder: return [.folder]
+        case .mod, .none: return Self.modImportTypes
+        }
+    }
+
+    private var prompt: String {
+        switch model.pendingImport {
+        case .disc: return "Choose a Twilight Princess disc image (.iso / .rvz)"
+        case .cloudFolder: return "Choose the cloud save folder"
+        case .mod, .none: return "Choose a mod (.dusk) or mod folder"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "folder")
+                .font(.system(size: 36, weight: .light))
+            Text(prompt)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+        }
+        .padding(32)
+        .frame(minWidth: 360, minHeight: 160)
+        .accessibilityIdentifier("filePicker.host")
+        .fileImporter(
+            isPresented: $model.importerPresented,
+            allowedContentTypes: importerTypes
+        ) { result in
+            model.finishImport(result)
+        }
+        .onAppear {
+            // Nothing to pick (e.g. the window was reopened on its own): close it again.
+            if !model.importerPresented && model.pendingImport == nil {
+                dismissWindow(id: SceneID.fileImporter)
+            }
+        }
+        .onDisappear {
+            // The panel was closed without the picker reporting a result: treat it as a
+            // cancel so the panel that asked for the picker comes back.
+            guard model.importerPresented || model.pendingImport != nil else { return }
+            model.importerPresented = false
+            model.importerDidDismiss()
+        }
+    }
+}
+
+/// Picks the content of the centred dialog panel (Settings, Mods or Disc Setup) from the model.
 private struct PlaySheetContent: View {
     @Bindable var model: PlayerModel
     let initial: PlayMode

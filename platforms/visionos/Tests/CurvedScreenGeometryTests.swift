@@ -79,44 +79,55 @@ final class CurvedScreenGeometryTests: XCTestCase {
         XCTAssertEqual(CurvedScreenGeometry.edgeOverlayForwardOffset(width: 1280, curved: true, curveAmount: 3), atMax, accuracy: 1e-6)
     }
 
-    func testDrawnEdgesNeverComeForwardWhileAPresentationCoversTheWindow() {
-        for amount: CGFloat in [0.25, 0.5, 0.75, 1.0] {
-            // No sheet or importer: the edges keep their curved depth.
-            let open = CurvedScreenGeometry.drawnEdgeForwardDepth(
-                width: 1280, curved: true, curveAmount: amount, presentationCoversWindow: false)
-            XCTAssertEqual(open, CurvedScreenGeometry.sagitta(width: 1280, curveAmount: amount), accuracy: 1e-6)
-            XCTAssertGreaterThan(open, 0)
-
-            // Sheet or file importer up: the picture is drawn flat, edges stay on the glass plane.
-            let covered = CurvedScreenGeometry.drawnEdgeForwardDepth(
-                width: 1280, curved: true, curveAmount: amount, presentationCoversWindow: true)
-            XCTAssertEqual(covered, 0, accuracy: 1e-6)
-            XCTAssertEqual(CurvedScreenGeometry.displayedCurveAmount(
-                curved: true, curveAmount: amount, presentationCoversWindow: true), 0)
-        }
-        XCTAssertEqual(CurvedScreenGeometry.displayedCurveAmount(
-            curved: false, curveAmount: 1.0, presentationCoversWindow: false), 0)
-        XCTAssertEqual(CurvedScreenGeometry.displayedCurveAmount(
-            curved: true, curveAmount: 0.75, presentationCoversWindow: false), 0.75, accuracy: 1e-9)
+    func testPictureWidthFitsTheLiveWindowAndFallsBackTo1280() {
+        let aspect: CGFloat = 16.0 / 9.0
+        // Before first layout.
+        XCTAssertEqual(CurvedScreenGeometry.pictureWidth(contentSize: .zero, aspect: aspect), 1280)
+        // Default window.
+        XCTAssertEqual(CurvedScreenGeometry.pictureWidth(contentSize: CGSize(width: 1280, height: 720), aspect: aspect), 1280, accuracy: 1e-6)
+        // Resized wider, still 16:9.
+        XCTAssertEqual(CurvedScreenGeometry.pictureWidth(contentSize: CGSize(width: 2560, height: 1440), aspect: aspect), 2560, accuracy: 1e-6)
+        // Taller than 16:9: width limited by height.
+        XCTAssertEqual(CurvedScreenGeometry.pictureWidth(contentSize: CGSize(width: 1600, height: 720), aspect: aspect), 1280, accuracy: 1e-6)
     }
 
-    func testFpsOverlayStaysAheadOfTheDrawnLeftEdgeWithAndWithoutPresentations() {
-        for amount: CGFloat in [0.25, 0.5, 0.75, 1.0] {
-            for covered in [false, true] {
-                let drawn = CurvedScreenGeometry.displayedCurveAmount(
-                    curved: true, curveAmount: amount, presentationCoversWindow: covered)
-                let edge = CurvedScreenGeometry.drawnEdgeForwardDepth(
-                    width: 1280, curved: true, curveAmount: amount, presentationCoversWindow: covered)
-                let fpsForward = CurvedScreenGeometry.edgeOverlayForwardOffset(
-                    width: 1280, curved: drawn > 0, curveAmount: drawn)
-                if covered {
-                    XCTAssertEqual(fpsForward, 0)
-                    XCTAssertEqual(edge, 0)
-                } else {
-                    XCTAssertGreaterThan(fpsForward, edge,
-                        "FPS badge must sit ahead of the drawn left edge at curve \(amount)")
-                }
+    func testDrawnCurveStaysLiveAndIsOnlyFittedWhenVeryWide() {
+        XCTAssertEqual(CurvedScreenGeometry.drawnCurveAmount(curved: true, curveAmount: 0.75), 0.75, accuracy: 1e-9)
+        XCTAssertEqual(CurvedScreenGeometry.drawnCurveAmount(curved: false, curveAmount: 1.0), 0)
+        let budget: CGFloat = 200 - CurvedScreenGeometry.dialogClearance
+        // Default and moderately wide windows: the chosen curvature is drawn unchanged.
+        for width: CGFloat in [1280, 1500] {
+            XCTAssertEqual(CurvedScreenGeometry.curveAmountWithin(width: width, depthBudget: budget), 1, accuracy: 1e-9)
+            XCTAssertEqual(CurvedScreenGeometry.fittedCurveAmount(width: width, curved: true, curveAmount: 1.0, depthBudget: budget), 1.0, accuracy: 1e-9)
+        }
+        // Very wide: scaled down so the edges stay within the budget, never flattened to 0.
+        let wide: CGFloat = 3840
+        let fitted = CurvedScreenGeometry.fittedCurveAmount(width: wide, curved: true, curveAmount: 1.0, depthBudget: budget)
+        XCTAssertGreaterThan(fitted, 0)
+        XCTAssertLessThan(fitted, 1)
+        XCTAssertEqual(CurvedScreenGeometry.sagitta(width: wide, curveAmount: fitted), budget, accuracy: 0.01)
+        XCTAssertEqual(CurvedScreenGeometry.fittedCurveAmount(width: wide, curved: false, curveAmount: 1.0, depthBudget: budget), 0)
+    }
+
+    func testForwardOffsetsUseLivePictureWidthAndAreZeroWhenFlat() {
+        for width: CGFloat in [1280, 1920, 2560] {
+            for amount: CGFloat in [0.25, 0.75, 1.0] {
+                let sag = CurvedScreenGeometry.sagitta(width: width, curveAmount: amount)
+                let edge = CurvedScreenGeometry.edgeOverlayForwardOffset(width: width, curved: true, curveAmount: amount)
+                let dialog = CurvedScreenGeometry.dialogForwardOffset(width: width, curved: true, curveAmount: amount)
+                XCTAssertEqual(edge, sag + CurvedScreenGeometry.edgeOverlayClearance, accuracy: 1e-6, "width \(width) curve \(amount)")
+                XCTAssertEqual(dialog, sag + CurvedScreenGeometry.dialogClearance, accuracy: 1e-6, "width \(width) curve \(amount)")
+                XCTAssertGreaterThan(dialog, edge)
+                XCTAssertEqual(CurvedScreenGeometry.edgeOverlayForwardOffset(width: width, curved: false, curveAmount: amount), 0)
+                XCTAssertEqual(CurvedScreenGeometry.dialogForwardOffset(width: width, curved: false, curveAmount: amount), 0)
             }
         }
+        // Wider picture: larger forward offset at the same curvature.
+        XCTAssertGreaterThan(
+            CurvedScreenGeometry.dialogForwardOffset(width: 2560, curved: true, curveAmount: 0.75),
+            CurvedScreenGeometry.dialogForwardOffset(width: 1280, curved: true, curveAmount: 0.75))
+        // Known values at the default width.
+        XCTAssertEqual(CurvedScreenGeometry.sagitta(width: 1280, curveAmount: 0.75), 106.98, accuracy: 0.05)
+        XCTAssertEqual(CurvedScreenGeometry.sagitta(width: 1280, curveAmount: 1.0), 141.59, accuracy: 0.05)
     }
 }

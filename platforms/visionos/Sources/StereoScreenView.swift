@@ -17,14 +17,14 @@ struct StereoScreenView: View {
     }
 
     /// Depth of the overlays in front of the glass: just in front of the picture,
-    /// and in front of the curved edges when the screen is curved.
+    /// and in front of the curved edges when the screen is curved. Uses the live picture
+    /// width and the curvature actually drawn, the same values as the mesh.
     private var overlayZ: CGFloat {
         let glassLift = CGFloat(metrics.convert(Double(DusklightStereoScreenEntity.glassLift), from: .meters))
         var z = glassLift + PlayLayout.overlayStandoff
         if model.displayedCurveAmount > 0 {
             // Curved edges come forward by the sagitta; keep the status in front of them.
-            let sag = CurvedScreenGeometry.sagitta(width: 1280, curveAmount: CGFloat(model.displayedCurveAmount))
-            z += sag
+            z += CurvedScreenGeometry.sagitta(width: model.pictureWidth, curveAmount: CGFloat(model.displayedCurveAmount))
         }
         return min(z, PlayLayout.sceneDepth)
     }
@@ -34,10 +34,14 @@ struct StereoScreenView: View {
         SpatialContainer(alignment: .back) {
             if let nativeGuest = model.guest as? NativeDusklightGuest, !isUITesting {
                 GeometryReader3D { proxy in
-                    let widthM = max(Float(metrics.convert(proxy.size.width, to: .meters)), 0.3)
-                    let heightM = max(Float(metrics.convert(proxy.size.height, to: .meters)), 0.2)
-                    // Flat while a sheet or file importer covers the window, so the curved edges
-                    // never come forward through the presentation and clip it.
+                    // Picture fitted to this view like the overlay Z offsets (model.pictureWidth).
+                    let pictureW = CurvedScreenGeometry.pictureWidth(
+                        contentSize: CGSize(width: proxy.size.width, height: proxy.size.height),
+                        aspect: CGFloat(PlayLayout.gameAspect),
+                        fallback: 0)
+                    let widthM = max(Float(metrics.convert(pictureW, to: .meters)), 0.3)
+                    let heightM = max(Float(metrics.convert(pictureW / CGFloat(PlayLayout.gameAspect), to: .meters)), 0.2)
+                    // The saved curvature, always live: presentations never flatten the picture.
                     let curve = Float(model.displayedCurveAmount)
                     // Fixed depth: the content origin is the centre of this frame, so the
                     // window glass (the back face) is at z = -depth/2.

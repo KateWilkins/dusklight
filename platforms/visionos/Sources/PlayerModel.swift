@@ -7,6 +7,8 @@ public enum SceneID {
     public static let portal = "portal"
     /// One-frame mixed ImmersiveSpace used only to read the headset's real IPD.
     public static let ipdProbe = "ipd-probe"
+    /// Flat utility window that hosts the system Files picker in front of the Play window.
+    public static let fileImporter = "file-importer"
 }
 
 public enum PlayMode: String, Equatable, Sendable, Identifiable {
@@ -595,22 +597,29 @@ public final class PlayerModel {
     private var sheetAfterImport: PlayMode?
     public var importerPresented: Bool = false
 
-    /// True while a system presentation covers the Play window: the Settings / Mods / Disc Setup
-    /// sheet, or a file importer (disc, mod, or cloud-save folder picker). `pendingImport` covers
-    /// the gap between the sheet closing and the importer opening, and `sheetAfterImport` the gap
-    /// between the importer closing and its sheet reopening, so the state does not flicker.
-    public var presentationCoversPlayWindow: Bool {
-        presentedSheet != nil || importerPresented || pendingImport != nil || sheetAfterImport != nil
+    /// Live size of the Play window's content in points, reported by PlayWindow.
+    /// Zero until the first layout; the Z offsets then fall back to 1280 pt.
+    public var playContentSize: CGSize = .zero
+
+    /// Width of the picture in points, fitted to the live Play window like the curved mesh.
+    public var pictureWidth: CGFloat {
+        CurvedScreenGeometry.pictureWidth(contentSize: playContentSize, aspect: CGFloat(PlayLayout.gameAspect))
     }
 
-    /// The curvature actually drawn. Curved, but flattened to 0 while a sheet or file importer is
-    /// up: visionOS places those presentations at the window, and the curved left/right edges
-    /// would otherwise come forward through them and clip them (e.g. the cloud-save folder picker).
-    /// The curved mesh cannot simply be recessed instead, because its centre would go behind the
-    /// window glass, which is the back of the window's content.
+    /// Depth budget for the curved edges: the window content depth less the dialog clearance,
+    /// so a dialog placed sagitta + dialogClearance ahead still fits inside the content depth.
+    public static let curveDepthBudget: CGFloat = PlayLayout.sceneDepth - CurvedScreenGeometry.dialogClearance
+
+    /// The curvature actually drawn on the picture. Follows the saved `curved` / `curveAmount`
+    /// whatever is presented (Settings, Mods, Disc Setup or a file picker never flatten it),
+    /// and is only scaled down if the window is so wide the edges would leave the content depth.
     public var displayedCurveAmount: Double {
-        guard curved, !presentationCoversPlayWindow else { return 0 }
-        return curveAmount
+        Double(CurvedScreenGeometry.fittedCurveAmount(
+            width: pictureWidth,
+            curved: curved,
+            curveAmount: CGFloat(curveAmount),
+            depthBudget: Self.curveDepthBudget
+        ))
     }
 
     public var modImportError: String?
