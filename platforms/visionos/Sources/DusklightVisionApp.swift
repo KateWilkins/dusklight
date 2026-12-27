@@ -90,6 +90,19 @@ struct DusklightVisionApp: App {
         }
         .defaultSize(width: 1280, height: 720)
 
+        // Flat host window for the system Files picker (disc, mod, cloud-save folder).
+        // visionOS pins .fileImporter to its presenting window's modal plane, so it is
+        // presented from this separate flat utility panel, which visionOS places in front
+        // of the Play window, instead of from the curved Play window. Opened only while a
+        // picker is requested; never launched or restored on its own.
+        Window("File Picker", id: SceneID.fileImporter) {
+            FileImporterWindow(model: model)
+        }
+        .defaultWindowPlacement { _, _ in WindowPlacement(.utilityPanel) }
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowResizability(.contentSize)
+
         ImmersiveSpace(id: SceneID.portal) {
             CompositorLayer(configuration: PortalLayerConfiguration()) { layerRenderer in
                 let renderer = PortalShellRenderer(layerRenderer: layerRenderer, model: model)
@@ -115,6 +128,7 @@ struct PlayWindow: View {
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.scenePhase) private var scenePhase
     /// Which ImmersiveSpace this window currently has open, if any.
     private enum OpenSpace { case none, portal, ipdProbe }
@@ -170,15 +184,6 @@ struct PlayWindow: View {
             curveAmount: CGFloat(model.displayedCurveAmount)
         )
         return min(forward, PlayLayout.sceneDepth)
-    }
-
-    /// Allowed types for the Files picker, by which import asked for it.
-    private var importerTypes: [UTType] {
-        switch model.pendingImport {
-        case .disc: return Self.discImportTypes
-        case .cloudFolder: return [.folder]
-        case .mod, .none: return Self.modImportTypes
-        }
     }
 
     private static let modImportTypes: [UTType] = [
@@ -265,32 +270,24 @@ struct PlayWindow: View {
                     .glassBackgroundEffect()
                     // Claim gamepad presses while a panel is open, as on the Play window.
                     .handlesGameControllerEvents(matching: .gamepad)
-                    // System Files picker (mod, disc, cloud-save folder) is presented from the
-                    // panel ornament itself, which is offset forward by dialogForwardZ, so the
-                    // picker appears directly in front of the Settings / Mods / Disc Setup panel
-                    // and the panel stays open behind it.
-                    .fileImporter(
-                        isPresented: $model.importerPresented,
-                        allowedContentTypes: importerTypes
-                    ) { result in
-                        model.finishImport(result)
-                    }
                     .offset(z: dialogForwardZ)
             }
         }
-        // The ornament has no onDismiss. When a panel closes (Done) run the same
-        // follow-up the sheet's onDismiss ran.
+        // The ornament has no onDismiss. When a panel closes (Done, or to make way for a
+        // file picker) run the same follow-up the sheet's onDismiss ran.
         .onChange(of: model.presentedSheet) { old, new in
             if old != nil && new == nil {
                 model.sheetDidDismiss()
             }
         }
-        // The system Files picker is attached to the centred panel ornament (see below),
-        // so the panel that asked for it stays open behind it. When the picker ends
-        // (picked or cancelled) clear the request; the panel stays as it is.
+        // File pickers are presented by the separate flat File Picker window. They open only
+        // after the requesting panel has closed, and that panel reopens afterwards.
         .onChange(of: model.importerPresented) { _, presented in
-            if !presented {
+            if presented {
+                openWindow(id: SceneID.fileImporter)
+            } else {
                 model.importerDidDismiss()
+                dismissWindow(id: SceneID.fileImporter)
             }
         }
         .preferredSurroundingsEffect(model.dimming.effect)
@@ -333,6 +330,7 @@ struct PlayWindow: View {
                     await dismissImmersiveSpace()
                     openSpace = .none
                 }
+                dismissWindow(id: SceneID.fileImporter)
                 dismissWindow(id: SceneID.play)
                 try? await Task.sleep(for: .milliseconds(50))
                 exit(0)
@@ -437,6 +435,73 @@ struct PlayWindow: View {
         if !model.hasMeasuredIpd && model.renderMode == .stereoWindow {
             immersiveLog.error("IPD probe closed without a measurement; keeping the 63 mm default")
             model.noteIpdProbeFailure("timeout")
+        }
+    }
+}
+
+/// Content of the flat File Picker utility window. Hosts the system Files picker for the
+/// disc, mod, or cloud-save folder import that asked for it, and closes the window's part of
+/// the flow through the same model calls the Play window used before.
+struct FileImporterWindow: View {
+    @Bindable var model: PlayerModel
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    private static let modImportTypes: [UTType] = [
+        UTType(filenameExtension: "dusk") ?? .zip,
+        .folder
+    ]
+
+    private static let discImportTypes: [UTType] = [
+        UTType(filenameExtension: "iso") ?? .data,
+        UTType(filenameExtension: "rvz") ?? .data,
+        UTType(filenameExtension: "gcm") ?? .data
+    ]
+
+    private var importerTypes: [UTType] {
+        switch model.pendingImport {
+        case .disc: return Self.discImportTypes
+        case .cloudFolder: return [.folder]
+        case .mod, .none: return Self.modImportTypes
+        }
+    }
+
+    private var prompt: String {
+        switch model.pendingImport {
+        case .disc: return "Choose a Twilight Princess disc image (.iso / .rvz)"
+        case .cloudFolder: return "Choose the cloud save folder"
+        case .mod, .none: return "Choose a mod (.dusk) or mod folder"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "folder")
+                .font(.system(size: 36, weight: .light))
+            Text(prompt)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+        }
+        .padding(32)
+        .frame(minWidth: 360, minHeight: 160)
+        .accessibilityIdentifier("filePicker.host")
+        .fileImporter(
+            isPresented: $model.importerPresented,
+            allowedContentTypes: importerTypes
+        ) { result in
+            model.finishImport(result)
+        }
+        .onAppear {
+            // Nothing to pick (e.g. the window was reopened on its own): close it again.
+            if !model.importerPresented && model.pendingImport == nil {
+                dismissWindow(id: SceneID.fileImporter)
+            }
+        }
+        .onDisappear {
+            // The panel was closed without the picker reporting a result: treat it as a
+            // cancel so the panel that asked for the picker comes back.
+            guard model.importerPresented || model.pendingImport != nil else { return }
+            model.importerPresented = false
+            model.importerDidDismiss()
         }
     }
 }
