@@ -228,6 +228,28 @@ public final class PlayerModel {
     public static let curvedDefaultsKey = "dusklight.curved"
     public static let curveAmountDefaultsKey = "dusklight.curveAmount"
     public static let renderModeDefaultsKey = "dusklight.renderMode"
+
+    /// Dedicated defaults suite used only by simulator UI-test launches, so every
+    /// persisted setting starts clean for each test without touching the user's
+    /// real standard defaults.
+    public static let uiTestDefaultsSuiteName = "dev.trantor.dusklight.vision.uitests"
+
+    /// Chooses the UserDefaults a launch should use. UI-test launches
+    /// (-UITesting or -UITestControls) get a freshly cleared isolated suite,
+    /// which resets every persisted setting (render mode, stereo, curved screen,
+    /// dimming, FPS, face-button layout, portal tuning) for that launch while
+    /// leaving normal in-test writes and reads working. Every other launch gets
+    /// UserDefaults.standard, untouched.
+    public static func defaultsForLaunch(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> UserDefaults {
+        guard arguments.contains("-UITesting") || arguments.contains("-UITestControls") else {
+            return .standard
+        }
+        let suite = UserDefaults(suiteName: uiTestDefaultsSuiteName) ?? .standard
+        suite.removePersistentDomain(forName: uiTestDefaultsSuiteName)
+        return suite
+    }
     public static let lastStereoModeDefaultsKey = "dusklight.lastStereoMode"
     public static let showFpsDefaultsKey = "dusklight.showFps"
     public static let portalWorldScaleDefaultsKey = "dusklight.portalWorldScale"

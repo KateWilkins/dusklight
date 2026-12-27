@@ -332,4 +332,83 @@ final class PlayerModelTests: XCTestCase {
         model.curved = false
         XCTAssertEqual(model.statusToast, "Curved screen off")
     }
+
+    func testNormalLaunchUsesStandardDefaultsWithoutMutatingThem() {
+        let standard = UserDefaults.standard
+        let domain = Bundle.main.bundleIdentifier ?? ""
+        let before = standard.persistentDomain(forName: domain) as NSDictionary?
+        let renderBefore = standard.object(forKey: PlayerModel.renderModeDefaultsKey) as? String
+
+        let chosen = PlayerModel.defaultsForLaunch(arguments: ["DusklightVision"])
+        XCTAssertTrue(chosen === standard, "A normal launch must use UserDefaults.standard")
+
+        let chosenNoArgs = PlayerModel.defaultsForLaunch(arguments: [])
+        XCTAssertTrue(chosenNoArgs === standard)
+
+        XCTAssertEqual(
+            standard.object(forKey: PlayerModel.renderModeDefaultsKey) as? String,
+            renderBefore,
+            "Choosing defaults for a normal launch must not change the saved render mode"
+        )
+        let after = standard.persistentDomain(forName: domain) as NSDictionary?
+        XCTAssertEqual(before, after, "Normal launch must not mutate UserDefaults.standard")
+    }
+
+    func testUITestLaunchesUseClearedIsolatedSuiteWithoutTouchingStandard() {
+        let suiteName = PlayerModel.uiTestDefaultsSuiteName
+        XCTAssertEqual(suiteName, "dev.trantor.dusklight.vision.uitests")
+        let suite = UserDefaults(suiteName: suiteName)!
+        let standard = UserDefaults.standard
+        defer { suite.removePersistentDomain(forName: suiteName) }
+
+        // Seed the real standard defaults with a stereo mode, as a previous session would,
+        // and restore the original value afterwards so this test cannot leak into others.
+        let standardRenderBefore = standard.object(forKey: PlayerModel.renderModeDefaultsKey)
+        standard.set(RenderMode.stereoWindow.rawValue, forKey: PlayerModel.renderModeDefaultsKey)
+        defer {
+            if let standardRenderBefore {
+                standard.set(standardRenderBefore, forKey: PlayerModel.renderModeDefaultsKey)
+            } else {
+                standard.removeObject(forKey: PlayerModel.renderModeDefaultsKey)
+            }
+        }
+        standard.set(true, forKey: "dusklight.dus24.standardMarker")
+        defer { standard.removeObject(forKey: "dusklight.dus24.standardMarker") }
+
+        for flag in ["-UITesting", "-UITestControls"] {
+            // A previous UI test left settings behind in the isolated suite.
+            suite.set(RenderMode.stereoWindow.rawValue, forKey: PlayerModel.renderModeDefaultsKey)
+            suite.set(true, forKey: PlayerModel.curvedDefaultsKey)
+            suite.set(true, forKey: PlayerModel.showFpsDefaultsKey)
+            suite.synchronize()
+
+            let chosen = PlayerModel.defaultsForLaunch(arguments: ["DusklightVision", flag])
+            XCTAssertFalse(chosen === standard, "\(flag) must not use UserDefaults.standard")
+            XCTAssertNil(chosen.object(forKey: PlayerModel.renderModeDefaultsKey), "\(flag) clears the saved render mode")
+            XCTAssertNil(chosen.object(forKey: PlayerModel.curvedDefaultsKey), "\(flag) clears other saved settings")
+            XCTAssertNil(chosen.object(forKey: PlayerModel.showFpsDefaultsKey), "\(flag) clears other saved settings")
+            XCTAssertNil(suite.object(forKey: PlayerModel.renderModeDefaultsKey))
+
+            // The user's real defaults are untouched, including the seeded stereo mode.
+            XCTAssertEqual(standard.string(forKey: PlayerModel.renderModeDefaultsKey), RenderMode.stereoWindow.rawValue)
+            XCTAssertEqual(standard.object(forKey: "dusklight.dus24.standardMarker") as? Bool, true)
+
+            let model = PlayerModel(guest: MockDusklightGuest(), defaults: chosen)
+            XCTAssertEqual(model.renderMode, .window2D, "\(flag) starts in window2D")
+            XCTAssertFalse(model.curved)
+
+            // Switching mode during the test still works and is saved in the isolated suite.
+            model.renderMode = .stereoWindow
+            XCTAssertEqual(model.renderMode, .stereoWindow)
+            XCTAssertEqual(chosen.string(forKey: PlayerModel.renderModeDefaultsKey), RenderMode.stereoWindow.rawValue)
+            XCTAssertEqual(suite.string(forKey: PlayerModel.renderModeDefaultsKey), RenderMode.stereoWindow.rawValue)
+            XCTAssertEqual(
+                PlayerModel(guest: MockDusklightGuest(), defaults: chosen).renderMode,
+                .stereoWindow,
+                "A mode change made during the test is read back normally"
+            )
+            // ...but it is not written to the user's real defaults.
+            XCTAssertEqual(standard.string(forKey: PlayerModel.renderModeDefaultsKey), RenderMode.stereoWindow.rawValue)
+        }
+    }
 }

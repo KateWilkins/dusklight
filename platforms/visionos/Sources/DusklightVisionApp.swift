@@ -24,7 +24,8 @@ struct DusklightVisionApp: App {
     @State private var model: PlayerModel = {
         let isUITesting = ProcessInfo.processInfo.arguments.contains("-UITesting")
         let guest: DusklightEngineGuest = isUITesting ? MockDusklightGuest() : NativeDusklightGuest()
-        let m = PlayerModel(guest: guest)
+        let defaults = PlayerModel.defaultsForLaunch()
+        let m = PlayerModel(guest: guest, defaults: defaults)
         if !isUITesting, let native = guest as? NativeDusklightGuest {
             let args = ProcessInfo.processInfo.arguments
             if let modeIdx = args.firstIndex(of: "--render-mode"), modeIdx + 1 < args.count {
