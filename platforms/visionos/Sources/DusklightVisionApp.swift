@@ -2,6 +2,7 @@ import Metal
 import simd
 import os
 import CompositorServices
+import GameController
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -184,6 +185,10 @@ struct PlayWindow: View {
             }
         }
         .frame(depth: PlayLayout.sceneDepth, alignment: .back)
+        // Claim gamepad presses for the Game Controller framework (SDL3 -> Aurora) so visionOS
+        // does not turn them into pinches on whatever the player is looking at. Covers the
+        // 2D/3D Window surface (StereoScreenView) and the 3D Portal placeholder.
+        .handlesGameControllerEvents(matching: .gamepad)
         .background(WindowSceneReader { scene in shaper.attach(scene) })
         .ornament(
             visibility: .visible,
@@ -191,6 +196,10 @@ struct PlayWindow: View {
             contentAlignment: .trailing
         ) {
             ModeOrnament(model: model)
+                // The ornament is its own scene attachment, so claim gamepad events here too:
+                // looking at Screenshot / Play / 3D / Settings and pressing A goes to the game.
+                // Eye-gaze + hand pinch on these buttons is unaffected.
+                .handlesGameControllerEvents(matching: .gamepad)
                 .padding(.trailing, PlayLayout.trayGap)
                 // visionOS floats an ornament in front of its anchor; pull it back onto the glass plane.
                 .offset(z: trayZ)
@@ -493,6 +502,9 @@ private struct PortalActivePlaceholder: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
+        // While 3D Portal is active the Play window shows this placeholder; keep gamepad
+        // presses (including on Retry / Recenter / Exit) going to the game.
+        .handlesGameControllerEvents(matching: .gamepad)
     }
 }
 

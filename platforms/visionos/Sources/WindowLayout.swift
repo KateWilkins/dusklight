@@ -1,3 +1,4 @@
+import GameController
 import SwiftUI
 import UIKit
 
@@ -26,7 +27,30 @@ enum PlayLayout {
     static let gameAspect: Double = 16.0 / 9.0
 }
 
-/// Hidden UIKit view that hands its UIWindowScene to the window shaper.
+/// UIKit backstop for gamepad routing (matches nxnative-avp and SM64-Vision).
+///
+/// On visionOS, controller presses are converted into pinch events on the gazed view unless
+/// a `GCEventInteraction` claims them. With `receivesEventsInView = false` the claimed gamepad
+/// events are delivered exclusively through the Game Controller framework, which SDL3 reads.
+enum GamepadEventClaim {
+    /// Attaches one gamepad-claiming `GCEventInteraction` to `window`. Safe to call repeatedly:
+    /// if the window already has a `GCEventInteraction`, nothing is added.
+    @MainActor
+    @discardableResult
+    static func install(on window: UIWindow) -> GCEventInteraction {
+        if let existing = window.interactions.compactMap({ $0 as? GCEventInteraction }).first {
+            return existing
+        }
+        let interaction = GCEventInteraction()
+        interaction.handledEventTypes = .gamepad
+        interaction.receivesEventsInView = false
+        window.addInteraction(interaction)
+        return interaction
+    }
+}
+
+/// Hidden UIKit view that hands its UIWindowScene to the window shaper
+/// and claims gamepad events on the Play window.
 struct WindowSceneReader: UIViewRepresentable {
     let onScene: @MainActor (UIWindowScene) -> Void
 
@@ -40,6 +64,7 @@ struct WindowSceneReader: UIViewRepresentable {
 
     func updateUIView(_ view: ReaderView, context: Context) {
         view.onScene = onScene
+        if let window = view.window { GamepadEventClaim.install(on: window) }
         if let scene = view.window?.windowScene { onScene(scene) }
     }
 
@@ -47,6 +72,7 @@ struct WindowSceneReader: UIViewRepresentable {
         var onScene: (@MainActor (UIWindowScene) -> Void)?
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if let window { GamepadEventClaim.install(on: window) }
             if let scene = window?.windowScene { onScene?(scene) }
         }
     }

@@ -1,3 +1,4 @@
+import GameController
 import Metal
 import RealityKit
 import SwiftUI
@@ -55,6 +56,9 @@ struct StereoScreenView: View {
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .frame(depth: PlayLayout.sceneDepth)
+                    // Curved or flat, this RealityView is the game picture the player looks at:
+                    // ask for gamepad input through the Game Controller framework (as nxnative-avp does).
+                    .handlesGameControllerEvents(matching: .gamepad)
                 }
             } else {
                 // Lightweight deterministic fallback for -UITesting or MockDusklightGuest
