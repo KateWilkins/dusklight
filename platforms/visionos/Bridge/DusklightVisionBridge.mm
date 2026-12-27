@@ -798,52 +798,75 @@ static void* duskNativeEngineThreadMain(void* arg) {
 }
 #endif
 
-void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path) {
-    if (!bridge) return;
+bool dusk_vision_bridge_is_engine_started(DuskVisionBridgeRef bridge) {
+    return bridge ? bridge->nativeEngineStarted.load(std::memory_order_acquire) : false;
+}
+
+bool dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path) {
+    if (!bridge) {
+        NSLog(@"[DusklightVisionBridge] set_disc_path called with a null bridge");
+        return false;
+    }
     std::string discStr = (path != nullptr) ? std::string(path) : std::string();
+    if (discStr.empty()) {
+        NSLog(@"[DusklightVisionBridge] set_disc_path called with an empty disc path");
+        return false;
+    }
     {
         std::scoped_lock lock(bridge->mutex);
         bridge->discPath = discStr;
     }
 #if defined(DUSK_HAS_NATIVE_ENGINE)
-    if (!discStr.empty() && !bridge->nativeEngineStarted.load(std::memory_order_acquire)) {
-        NSString* nsPath = [NSString stringWithUTF8String:discStr.c_str()];
-        if ([[NSFileManager defaultManager] fileExistsAtPath:nsPath]) {
-            bool expected = false;
-            if (bridge->nativeEngineStarted.compare_exchange_strong(expected, true)) {
-                for (int slot = 1; slot < DuskVisionBridge::kSlots; ++slot) {
-                    aurora_vision_set_slot_surfaces(slot, bridge->auroraSurface[slot][0], bridge->auroraSurface[slot][1]);
-                }
-                aurora_vision_configure_offscreen(
-                    bridge->auroraSurface[0][0],
-                    bridge->auroraSurface[0][1],
-                    bridge->width,
-                    bridge->height,
-                    &onAuroraVisionFrameReady,
-                    bridge
-                );
-                dusk_vision_stereo_set_mode(bridge->renderMode.load(std::memory_order_acquire));
-                dusk_vision_stereo_set_depth(bridge->stereoDepth.load(std::memory_order_acquire));
-                dusk_vision_stereo_set_convergence(bridge->convergenceUnits.load(std::memory_order_acquire));
-
-                NSArray<NSURL*>* urls = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask];
-                std::string userDir = urls.firstObject ? std::string(urls.firstObject.path.UTF8String) : std::string();
-
-                auto* launchArgs = new NativeThreadLaunchArgs{bridge, discStr, userDir};
-                pthread_attr_t attr;
-                pthread_attr_init(&attr);
-                pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
-                pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-                if (pthread_create(&bridge->nativeThread, &attr, &duskNativeEngineThreadMain, launchArgs) == 0) {
-                    bridge->hasNativeThread = true;
-                } else {
-                    delete launchArgs;
-                    bridge->nativeEngineStarted.store(false, std::memory_order_release);
-                }
-                pthread_attr_destroy(&attr);
-            }
-        }
+    if (bridge->nativeEngineStarted.load(std::memory_order_acquire)) {
+        // The engine thread is a one-shot per process: the new disc is recorded and loads on relaunch.
+        NSLog(@"[DusklightVisionBridge] Native engine already started; disc %s loads on next launch", discStr.c_str());
+        return true;
     }
+    NSString* nsPath = [NSString stringWithUTF8String:discStr.c_str()];
+    if (nsPath == nil || ![[NSFileManager defaultManager] isReadableFileAtPath:nsPath]) {
+        NSLog(@"[DusklightVisionBridge] Disc image is missing or not readable, native engine not started: %s", discStr.c_str());
+        return false;
+    }
+    bool expected = false;
+    if (!bridge->nativeEngineStarted.compare_exchange_strong(expected, true)) {
+        return true;
+    }
+    for (int slot = 1; slot < DuskVisionBridge::kSlots; ++slot) {
+        aurora_vision_set_slot_surfaces(slot, bridge->auroraSurface[slot][0], bridge->auroraSurface[slot][1]);
+    }
+    aurora_vision_configure_offscreen(
+        bridge->auroraSurface[0][0],
+        bridge->auroraSurface[0][1],
+        bridge->width,
+        bridge->height,
+        &onAuroraVisionFrameReady,
+        bridge
+    );
+    dusk_vision_stereo_set_mode(bridge->renderMode.load(std::memory_order_acquire));
+    dusk_vision_stereo_set_depth(bridge->stereoDepth.load(std::memory_order_acquire));
+    dusk_vision_stereo_set_convergence(bridge->convergenceUnits.load(std::memory_order_acquire));
+
+    NSArray<NSURL*>* urls = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask];
+    std::string userDir = urls.firstObject ? std::string(urls.firstObject.path.UTF8String) : std::string();
+
+    auto* launchArgs = new NativeThreadLaunchArgs{bridge, discStr, userDir};
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    const int rc = pthread_create(&bridge->nativeThread, &attr, &duskNativeEngineThreadMain, launchArgs);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        delete launchArgs;
+        bridge->nativeEngineStarted.store(false, std::memory_order_release);
+        NSLog(@"[DusklightVisionBridge] pthread_create for the native engine failed (%d) for disc: %s", rc, discStr.c_str());
+        return false;
+    }
+    bridge->hasNativeThread = true;
+    return true;
+#else
+    NSLog(@"[DusklightVisionBridge] Built without the native engine; cannot start disc: %s", discStr.c_str());
+    return false;
 #endif
 }
 

@@ -45,9 +45,9 @@ struct SettingsView: View {
                             Slider(value: $model.stereoStrength, in: PlayerModel.stereoStrengthRange) {
                                 Text("Stereo Strength")
                             } minimumValueLabel: {
-                                Text("Subtle").font(.footnote).foregroundStyle(.secondary)
+                                Text("Subtle").font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                             } maximumValueLabel: {
-                                Text("Full IPD").font(.footnote).foregroundStyle(.secondary)
+                                Text("Full IPD").font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                             }
                             .labelsHidden()
                             .accessibilityIdentifier("settings.stereoStrength")
@@ -147,9 +147,9 @@ struct SettingsView: View {
                         Slider(value: $model.curveAmount, in: 0...1) {
                             Text("Curvature")
                         } minimumValueLabel: {
-                            Text("Gentle").font(.footnote).foregroundStyle(.secondary)
+                            Text("Gentle").font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                         } maximumValueLabel: {
-                            Text("Strong").font(.footnote).foregroundStyle(.secondary)
+                            Text("Strong").font(.footnote).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                         }
                         .labelsHidden()
                         .disabled(!model.curved)

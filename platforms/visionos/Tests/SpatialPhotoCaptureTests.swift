@@ -300,14 +300,19 @@ final class SpatialPhotoCaptureTests: XCTestCase {
         var shutterPlays = 0
         model.playShutterSound = { shutterPlays += 1 }
 
+        // Default render mode is 3D Window, so the first screenshot is spatial.
         model.takeScreenshot()
         XCTAssertEqual(shutterPlays, 1)
+        XCTAssertEqual(model.statusToast, "Spatial Photo saved to Photos")
+
+        model.toggleStereo()
+        XCTAssertEqual(model.renderMode, .window2D)
+        model.takeScreenshot()
+        XCTAssertEqual(shutterPlays, 2)
         XCTAssertEqual(model.statusToast, "Screenshot saved to Photos")
 
         model.toggleStereo()
-        model.takeScreenshot()
-        XCTAssertEqual(shutterPlays, 2)
-        XCTAssertEqual(model.statusToast, "Spatial Photo saved to Photos")
+        XCTAssertEqual(model.renderMode, .stereoWindow)
 
         let fallbackURL = URL(fileURLWithPath: "/tmp/dusklight-spatial.heic")
         guest.nextScreenshotResult = .savedToFiles(spatial: true, url: fallbackURL, reason: "Photos access denied")

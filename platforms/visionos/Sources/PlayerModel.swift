@@ -163,6 +163,20 @@ public protocol DusklightEngineGuest: AnyObject {
     func applyFaceButtonLayout(_ layout: FaceButtonLayout)
     var isEngineStopped: Bool { get }
     func requestQuit()
+    /// True once the engine has been started in this process (it cannot be restarted without a relaunch).
+    var isEngineStarted: Bool { get }
+    /// Points the engine at a disc image that the app can read (already inside its container).
+    func setDiscPath(_ url: URL) -> DiscStartOutcome
+}
+
+/// Result of handing a disc image to the engine.
+public enum DiscStartOutcome: Equatable, Sendable {
+    /// The engine thread was started with this disc.
+    case started
+    /// The engine was already running; the disc is stored and loads on the next launch.
+    case alreadyRunning
+    /// The engine could not use the disc.
+    case failed(reason: String)
 }
 
 public extension DusklightEngineGuest {
@@ -214,6 +228,28 @@ public final class MockDusklightGuest: DusklightEngineGuest {
     }
     public var isEngineStopped: Bool = true
     public func requestQuit() { quitCount += 1 }
+
+    /// Mirrors the native bridge: the first readable disc starts the (mock) engine,
+    /// later discs are recorded as replacements, and missing/unreadable files fail.
+    public private(set) var isEngineStarted = false
+    public private(set) var discPaths: [URL] = []
+    /// Test hook: pretend the engine thread could not be created.
+    public var failDiscStart = false
+
+    public func setDiscPath(_ url: URL) -> DiscStartOutcome {
+        discPaths.append(url)
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            return .failed(reason: "\(url.lastPathComponent) is missing or not readable.")
+        }
+        if isEngineStarted {
+            return .alreadyRunning
+        }
+        if failDiscStart {
+            return .failed(reason: "The game engine could not be started.")
+        }
+        isEngineStarted = true
+        return .started
+    }
 }
 
 @Observable
@@ -257,13 +293,13 @@ public final class PlayerModel {
     public static let portalHeightOffsetMetersDefaultsKey = "dusklight.portalHeightOffsetMeters"
     public static let portalDistanceMetersDefaultsKey = "dusklight.portalDistanceMeters"
 
-    public var dimming: Dimming = .off {
+    public var dimming: Dimming = .semiDark {
         didSet {
             guard dimming != oldValue else { return }
             preferences.set(dimming.rawValue, forKey: Self.dimmingDefaultsKey)
         }
     }
-    public var curved: Bool = false {
+    public var curved: Bool = true {
         didSet {
             guard curved != oldValue else { return }
             preferences.set(curved, forKey: Self.curvedDefaultsKey)
@@ -272,7 +308,7 @@ public final class PlayerModel {
             }
         }
     }
-    public var curveAmount: Double = 0.45 {
+    public var curveAmount: Double = 0.75 {
         didSet {
             let clamped = min(max(curveAmount, 0.0), 1.0)
             if clamped != curveAmount {
@@ -284,7 +320,7 @@ public final class PlayerModel {
         }
     }
 
-    public var renderMode: RenderMode = .window2D {
+    public var renderMode: RenderMode = .stereoWindow {
         didSet {
             if renderMode != oldValue {
                 preferences.set(renderMode.rawValue, forKey: Self.renderModeDefaultsKey)
@@ -342,13 +378,13 @@ public final class PlayerModel {
 
     public static let stereoStrengthDefaultsKey = "dusklight.stereoStrength"
     public static let stereoStrengthRange: ClosedRange<Double> = 0.10...1.00
-    public static let defaultStereoStrength: Double = 0.30
+    public static let defaultStereoStrength: Double = 1.00
 
     public static let convergenceDistanceDefaultsKey = "dusklight.convergenceDistanceUnits"
     public static let convergenceDistanceRange: ClosedRange<Double> = 100.0...800.0
     public static let defaultConvergenceDistance: Double = 360.0
 
-    /// SM64-Vision-style comfort scaling (0.10...1.00, default 0.30) applied on top of
+    /// SM64-Vision-style comfort scaling (0.10...1.00, default 1.00) applied on top of
     /// the measured headset IPD so foreground geometry stays comfortable behind dialogue boxes.
     public var stereoStrength: Double = defaultStereoStrength {
         didSet {
@@ -510,6 +546,12 @@ public final class PlayerModel {
     public var pictureAspect: Double = 16.0 / 9.0
 
     public var discInfo: DiscInfo?
+    /// App container folder that imported discs are copied into (injectable for tests).
+    public let documentsDirectory: URL
+    /// True while a picked disc image is being copied into the app container.
+    public private(set) var isImportingDisc: Bool = false
+    /// Set when a successful disc import should not bring the disc setup sheet back.
+    private var suppressSheetReopenAfterDiscImport = false
     public var mods: [ModEntry]
     public var statusToast: String?
     /// False while saved preferences are being restored, so launch does not toast.
@@ -630,6 +672,7 @@ public final class PlayerModel {
         guest: DusklightEngineGuest = MockDusklightGuest(),
         initialMods: [ModEntry]? = nil,
         modsDirectoryURL: URL? = nil,
+        documentsDirectoryURL: URL? = nil,
         cloudSaveStore: CloudSaveBookmarkStore = CloudSaveBookmarkStore(),
         cloudSaveCoordinator: CloudSaveCoordinator? = nil,
         defaults: UserDefaults = .standard
@@ -637,6 +680,7 @@ public final class PlayerModel {
         self.guest = guest
         self.preferences = defaults
         self.modsDirectoryURL = modsDirectoryURL ?? Self.defaultModsDirectoryURL()
+        self.documentsDirectory = documentsDirectoryURL ?? Self.defaultDocumentsDirectoryURL()
         if let rawDimming = defaults.string(forKey: Self.dimmingDefaultsKey),
            let restoredDimming = Dimming(rawValue: rawDimming) {
             self.dimming = restoredDimming
@@ -922,14 +966,40 @@ public final class PlayerModel {
     public func finishDiscImport(_ result: Result<URL, Error>) {
         switch result {
         case .success(let url):
-            do {
-                _ = try importDisc(from: url)
-                discImportError = nil
-            } catch {
-                discImportError = error.localizedDescription
-            }
+            beginDiscImport(from: url)
         case .failure(let error):
             discImportError = error.localizedDescription
+        }
+    }
+
+    /// Copies a disc picked in the Files importer into the app container off the main thread,
+    /// then starts the engine. Used by the importer; launch-time discovery uses importDisc(from:).
+    public func beginDiscImport(from url: URL) {
+        let ext = url.pathExtension.lowercased()
+        guard DiscFileStore.discExtensions.contains(ext) else {
+            discImportError = DiscFileStore.unsupportedFormatMessage(ext)
+            return
+        }
+        guard !isImportingDisc else { return }
+        isImportingDisc = true
+        discImportError = nil
+        let docs = documentsDirectory
+        Task.detached(priority: .userInitiated) {
+            let prepared: Result<URL, Error>
+            do {
+                prepared = .success(try DiscFileStore.prepareDisc(from: url, documentsDirectory: docs))
+            } catch {
+                prepared = .failure(error)
+            }
+            await MainActor.run {
+                self.isImportingDisc = false
+                switch prepared {
+                case .success(let dest):
+                    _ = self.applyImportedDisc(at: dest, fromUserImport: true)
+                case .failure(let error):
+                    self.discImportFailed(error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -937,6 +1007,11 @@ public final class PlayerModel {
     public func importerDidDismiss() {
         guard pendingImport != nil || sheetAfterImport != nil else { return }
         pendingImport = nil
+        if suppressSheetReopenAfterDiscImport {
+            suppressSheetReopenAfterDiscImport = false
+            sheetAfterImport = nil
+            return
+        }
         if let back = sheetAfterImport {
             sheetAfterImport = nil
             mode = back
@@ -986,25 +1061,84 @@ public final class PlayerModel {
         mods = Self.discoverInstalledMods(in: modsDirectoryURL)
     }
 
+    /// Synchronous import used at launch (and by tests). A disc already inside the app's
+    /// Documents folder is used in place, so launch does not copy and starts immediately.
+    @discardableResult
     public func importDisc(from url: URL) throws -> DiscInfo {
         let ext = url.pathExtension.lowercased()
-        guard ext == "iso" || ext == "rvz" || ext == "gcm" else {
+        guard DiscFileStore.discExtensions.contains(ext) else {
             throw NSError(domain: "DusklightVision", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Unsupported disc format .\(ext). Supply your own GameCube/Wii .iso or .rvz dump."
+                NSLocalizedDescriptionKey: DiscFileStore.unsupportedFormatMessage(ext)
             ])
         }
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+        let dest: URL
+        do {
+            dest = try DiscFileStore.prepareDisc(from: url, documentsDirectory: documentsDirectory)
+        } catch {
+            discImportFailed(error.localizedDescription)
+            throw error
+        }
+        guard let info = applyImportedDisc(at: dest, fromUserImport: false) else {
+            throw NSError(domain: "DusklightVision", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: discImportError ?? "The disc could not be started."
+            ])
+        }
+        return info
+    }
+
+    private func discImportFailed(_ message: String) {
+        // Keep discInfo as it was so the Import button stays visible when no disc is loaded,
+        // and bring the disc setup sheet back (if it is not already) so the error is visible.
+        discImportError = message
+        if sheetAfterImport == .discSetup || mode == .play {
+            sheetAfterImport = nil
+            mode = .discSetup
+        }
+    }
+
+    /// Hands a disc that is inside the app container to the engine and updates UI state
+    /// only according to what the engine actually did.
+    @discardableResult
+    private func applyImportedDisc(at dest: URL, fromUserImport: Bool) -> DiscInfo? {
+        let ext = dest.pathExtension.lowercased()
+        let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
         let info = DiscInfo(
-            fileName: url.lastPathComponent,
+            fileName: dest.lastPathComponent,
             format: ext.uppercased(),
             region: "Auto-Detect (GC/Wii)",
             fileSizeBytes: size,
-            path: url
+            path: dest
         )
-        discInfo = info
-        (guest as? NativeDusklightGuest)?.setDiscPath(url)
-        showStatusToast("Disc ready: \(info.fileName)")
-        return info
+        let outcome = guest.setDiscPath(dest)
+        switch outcome {
+        case .started:
+            discInfo = info
+            discImportError = nil
+            if fromUserImport {
+                dismissDiscSetupAfterSuccessfulImport()
+            }
+            showStatusToast("Disc ready: \(info.fileName)")
+            return info
+        case .alreadyRunning:
+            discInfo = info
+            discImportError = nil
+            showStatusToast("Disc updated (relaunch to load)")
+            return info
+        case .failed(let reason):
+            discImportFailed("Could not start \(info.fileName): \(reason)")
+            return nil
+        }
+    }
+
+    private func dismissDiscSetupAfterSuccessfulImport() {
+        if sheetAfterImport == .discSetup {
+            // The importer may not have reported its dismissal yet; don't reopen the sheet then.
+            suppressSheetReopenAfterDiscImport = true
+            sheetAfterImport = nil
+        }
+        if mode == .discSetup {
+            mode = .play
+        }
     }
 
     public func quitGame() {
@@ -1037,6 +1171,11 @@ public final class PlayerModel {
         while !guest.isEngineStopped && Date() < deadline {
             try? await Task.sleep(for: .milliseconds(25))
         }
+    }
+
+    public static func defaultDocumentsDirectoryURL() -> URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
     }
 
     public static func defaultModsDirectoryURL() -> URL {
@@ -1079,5 +1218,83 @@ public final class PlayerModel {
             enabled: true,
             path: url
         )
+    }
+}
+
+/// Copies a user-picked disc image into the app container so it stays readable after the
+/// security-scoped picker access ends and across relaunches.
+enum DiscFileStore {
+    static let discExtensions: Set<String> = ["iso", "rvz", "gcm"]
+
+    static func unsupportedFormatMessage(_ ext: String) -> String {
+        "Unsupported disc format .\(ext). Supply your own GameCube/Wii .iso or .rvz dump."
+    }
+
+    static func prepareDisc(from url: URL, documentsDirectory: URL) throws -> URL {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        var coordinationError: NSError?
+        var outcome: Result<URL, Error>?
+        // Coordinated read makes an evicted iCloud Drive file download before it is copied.
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+            outcome = Result { try place(readable, documentsDirectory: documentsDirectory) }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let outcome else {
+            throw NSError(domain: "DusklightVision", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "Could not read \(url.lastPathComponent)."
+            ])
+        }
+        return try outcome.get()
+    }
+
+    private static func place(_ url: URL, documentsDirectory: URL) throws -> URL {
+        let fm = FileManager.default
+        let discDir = documentsDirectory.appendingPathComponent("Disc", isDirectory: true)
+        guard fm.isReadableFile(atPath: url.path) else {
+            throw NSError(domain: "DusklightVision", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "\(url.lastPathComponent) could not be read. If it is in iCloud Drive, make sure it has downloaded, then try again."
+            ])
+        }
+        if isInside(url, directory: documentsDirectory) || isInside(url, directory: discDir) {
+            return url
+        }
+
+        try fm.createDirectory(at: documentsDirectory, withIntermediateDirectories: true)
+        let ext = url.pathExtension.lowercased()
+        let staging = documentsDirectory.appendingPathComponent(".importing-\(UUID().uuidString).\(ext)")
+        do {
+            try fm.copyItem(at: url, to: staging)
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw NSError(domain: "DusklightVision", code: 6, userInfo: [
+                NSLocalizedDescriptionKey: "Could not copy \(url.lastPathComponent) into the app: \(error.localizedDescription)"
+            ])
+        }
+
+        // Staging succeeded: remove any previously imported disc, then move the new one into place.
+        for dir in [documentsDirectory, discDir] {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
+            for item in items where discExtensions.contains(item.pathExtension.lowercased()) {
+                try? fm.removeItem(at: item)
+            }
+        }
+        var destination = documentsDirectory.appendingPathComponent(url.lastPathComponent)
+        if fm.fileExists(atPath: destination.path) {
+            try fm.removeItem(at: destination)
+        }
+        try fm.moveItem(at: staging, to: destination)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? destination.setResourceValues(values)
+        return destination
+    }
+
+    static func isInside(_ url: URL, directory: URL) -> Bool {
+        let file = url.standardizedFileURL.resolvingSymlinksInPath().path
+        var dir = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        if !dir.hasSuffix("/") { dir += "/" }
+        return file.hasPrefix(dir) && file != dir
     }
 }

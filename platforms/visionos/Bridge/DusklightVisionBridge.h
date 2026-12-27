@@ -35,7 +35,14 @@ bool dusk_vision_bridge_is_stop_requested(DuskVisionBridgeRef bridge);
 bool dusk_vision_bridge_is_engine_stopped(DuskVisionBridgeRef bridge);
 
 // Disc path & native Twilight Princess engine lifecycle
-void dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path);
+// Sets the disc path and starts the native engine thread on the first readable disc.
+// Returns true if the engine is running (started now, or already started earlier in this
+// process: a replacement disc is recorded but only loads on the next launch).
+// Returns false if the bridge is null, the path is empty, the file is missing or not
+// readable, or the engine thread could not be created. Failures are logged with NSLog.
+bool dusk_vision_bridge_set_disc_path(DuskVisionBridgeRef bridge, const char* path);
+// True once the native engine thread has been started in this process (one-shot latch).
+bool dusk_vision_bridge_is_engine_started(DuskVisionBridgeRef bridge);
 bool dusk_vision_bridge_has_disc(DuskVisionBridgeRef bridge);
 bool dusk_vision_bridge_is_native_game_running(DuskVisionBridgeRef bridge);
 uint64_t dusk_vision_bridge_get_native_frame_count(DuskVisionBridgeRef bridge);

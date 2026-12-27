@@ -18,11 +18,19 @@ struct DiscSetupView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Button("Import .iso or .rvz Disc Image…") {
-                        // The Play window closes this sheet, presents the importer, then reopens this sheet.
-                        model.requestDiscImport()
+                    if model.isImportingDisc {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Copying disc…")
+                        }
+                        .accessibilityIdentifier("disc.copying")
+                    } else {
+                        Button("Import .iso or .rvz Disc Image…") {
+                            // The Play window closes this sheet, presents the importer, then reopens this sheet.
+                            model.requestDiscImport()
+                        }
+                        .accessibilityIdentifier("disc.import")
                     }
-                    .accessibilityIdentifier("disc.import")
                 }
 
                 if let errorMessage = model.discImportError {

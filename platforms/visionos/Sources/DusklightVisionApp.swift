@@ -60,18 +60,28 @@ struct DusklightVisionApp: App {
         return m
     }()
 
-    /// First .iso/.rvz/.gcm found directly in the app's Documents directory, if any.
+    /// First .iso/.rvz/.gcm found in the app's Documents directory, or in Documents/Disc, if any.
+    /// Hidden staging files from an interrupted import are ignored.
     static func discInDocuments() -> URL? {
-        let fm = FileManager.default
-        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
-              let items = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) else {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             return nil
         }
+        return discInDocuments(docs)
+    }
+
+    static func discInDocuments(_ docs: URL) -> URL? {
+        let fm = FileManager.default
         let exts: Set<String> = ["iso", "rvz", "gcm"]
-        return items
-            .filter { exts.contains($0.pathExtension.lowercased()) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .first
+        var found: [URL] = []
+        for dir in [docs, docs.appendingPathComponent("Disc", isDirectory: true)] {
+            guard let items = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            found.append(contentsOf: items.filter { exts.contains($0.pathExtension.lowercased()) })
+        }
+        return found.sorted { $0.lastPathComponent < $1.lastPathComponent }.first
     }
 
     var body: some Scene {

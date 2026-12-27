@@ -26,9 +26,11 @@ final class DusklightVisionUITests: XCTestCase {
         XCTAssertTrue(settingsBtn.waitForExistence(timeout: 15))
         XCTAssertTrue(playBtn.exists)
         XCTAssertTrue(stereoBtn.exists)
-        waitState("running · pauses 0 · resumes 0 · mode window2D")
+        waitState("running · pauses 0 · resumes 0 · mode stereoWindow")
 
-        // Toggle 3D mode on
+        // Toggle 3D mode off, then back on
+        stereoBtn.tap()
+        waitState("mode window2D")
         stereoBtn.tap()
         waitState("mode stereoWindow")
 

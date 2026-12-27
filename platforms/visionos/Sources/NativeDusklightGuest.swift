@@ -234,13 +234,24 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         _ = mods
     }
 
-    public func setDiscPath(_ url: URL?) {
-        guard let bridge else { return }
-        if let path = url?.path {
-            path.withCString { dusk_vision_bridge_set_disc_path(bridge, $0) }
-        } else {
-            dusk_vision_bridge_set_disc_path(bridge, nil)
+    public var isEngineStarted: Bool {
+        guard let bridge else { return false }
+        return dusk_vision_bridge_is_engine_started(bridge)
+    }
+
+    public func setDiscPath(_ url: URL) -> DiscStartOutcome {
+        guard let bridge else {
+            return .failed(reason: "The game engine is not available.")
         }
+        let alreadyRunning = dusk_vision_bridge_is_engine_started(bridge)
+        let ok = url.path.withCString { dusk_vision_bridge_set_disc_path(bridge, $0) }
+        guard ok else {
+            if !FileManager.default.isReadableFile(atPath: url.path) {
+                return .failed(reason: "\(url.lastPathComponent) is missing or not readable.")
+            }
+            return .failed(reason: "The game engine could not be started.")
+        }
+        return alreadyRunning ? .alreadyRunning : .started
     }
 
     public var isStopRequested: Bool {

@@ -108,7 +108,17 @@ struct StereoScreenView: View {
                         }
                     }
 
-                    if model.discInfo == nil {
+                    if model.isImportingDisc {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Copying disc…")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .accessibilityIdentifier("canvas.copyingDisc")
+                    } else if model.discInfo == nil {
                         Button {
                             model.openDiscSetup()
                         } label: {
