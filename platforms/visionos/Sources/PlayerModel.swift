@@ -595,6 +595,24 @@ public final class PlayerModel {
     private var sheetAfterImport: PlayMode?
     public var importerPresented: Bool = false
 
+    /// True while a system presentation covers the Play window: the Settings / Mods / Disc Setup
+    /// sheet, or a file importer (disc, mod, or cloud-save folder picker). `pendingImport` covers
+    /// the gap between the sheet closing and the importer opening, and `sheetAfterImport` the gap
+    /// between the importer closing and its sheet reopening, so the state does not flicker.
+    public var presentationCoversPlayWindow: Bool {
+        presentedSheet != nil || importerPresented || pendingImport != nil || sheetAfterImport != nil
+    }
+
+    /// The curvature actually drawn. Curved, but flattened to 0 while a sheet or file importer is
+    /// up: visionOS places those presentations at the window, and the curved left/right edges
+    /// would otherwise come forward through them and clip them (e.g. the cloud-save folder picker).
+    /// The curved mesh cannot simply be recessed instead, because its centre would go behind the
+    /// window glass, which is the back of the window's content.
+    public var displayedCurveAmount: Double {
+        guard curved, !presentationCoversPlayWindow else { return 0 }
+        return curveAmount
+    }
+
     public var modImportError: String?
     public var discImportError: String?
 

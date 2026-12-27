@@ -653,4 +653,57 @@ final class PlayerModelTests: XCTestCase {
             XCTAssertEqual(standard.string(forKey: PlayerModel.renderModeDefaultsKey), RenderMode.stereoWindow.rawValue)
         }
     }
+
+    func testDisplayedCurveFlattensWhileSheetsAndImportersCoverTheWindow() {
+        let model = PlayerModel(guest: MockDusklightGuest(), defaults: defaults)
+        model.curved = true
+        model.curveAmount = 0.75
+        XCTAssertFalse(model.presentationCoversPlayWindow)
+        XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
+
+        for open in [model.openSettings, model.openMods, model.openDiscSetup] {
+            open()
+            XCTAssertTrue(model.presentationCoversPlayWindow)
+            XCTAssertEqual(model.displayedCurveAmount, 0, "sheet must flatten the drawn curve")
+            model.closeSheet()
+            XCTAssertFalse(model.presentationCoversPlayWindow)
+            XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
+        }
+
+        // Cloud-save folder picker: sheet closes, importer opens, sheet comes back, then closes.
+        model.openSettings()
+        model.requestCloudFolderImport()
+        XCTAssertTrue(model.presentationCoversPlayWindow, "gap before the importer opens")
+        XCTAssertEqual(model.displayedCurveAmount, 0)
+        model.sheetDidDismiss()
+        XCTAssertTrue(model.importerPresented)
+        XCTAssertEqual(model.displayedCurveAmount, 0, "folder picker must flatten the drawn curve")
+        model.importerPresented = false
+        model.finishImport(.failure(CocoaError(.userCancelled)))
+        model.importerDidDismiss()
+        XCTAssertEqual(model.mode, .settings)
+        XCTAssertEqual(model.displayedCurveAmount, 0, "settings sheet reopened after the picker")
+        model.closeSheet()
+        XCTAssertFalse(model.presentationCoversPlayWindow)
+        XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
+
+        // Disc importer gap and return.
+        model.openDiscSetup()
+        model.requestDiscImport()
+        XCTAssertEqual(model.displayedCurveAmount, 0)
+        model.sheetDidDismiss()
+        XCTAssertTrue(model.importerPresented)
+        XCTAssertEqual(model.displayedCurveAmount, 0)
+        model.importerPresented = false
+        model.importerDidDismiss()
+        model.closeSheet()
+        XCTAssertEqual(model.displayedCurveAmount, 0.75, accuracy: 1e-9)
+
+        // The saved preference itself is never changed by presentations.
+        XCTAssertTrue(model.curved)
+        XCTAssertEqual(model.curveAmount, 0.75, accuracy: 1e-9)
+
+        model.curved = false
+        XCTAssertEqual(model.displayedCurveAmount, 0)
+    }
 }

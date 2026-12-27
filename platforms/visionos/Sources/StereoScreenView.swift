@@ -21,9 +21,9 @@ struct StereoScreenView: View {
     private var overlayZ: CGFloat {
         let glassLift = CGFloat(metrics.convert(Double(DusklightStereoScreenEntity.glassLift), from: .meters))
         var z = glassLift + PlayLayout.overlayStandoff
-        if model.curved {
+        if model.displayedCurveAmount > 0 {
             // Curved edges come forward by the sagitta; keep the status in front of them.
-            let sag = CurvedScreenGeometry.sagitta(width: 1280, curveAmount: CGFloat(model.curveAmount))
+            let sag = CurvedScreenGeometry.sagitta(width: 1280, curveAmount: CGFloat(model.displayedCurveAmount))
             z += sag
         }
         return min(z, PlayLayout.sceneDepth)
@@ -36,7 +36,9 @@ struct StereoScreenView: View {
                 GeometryReader3D { proxy in
                     let widthM = max(Float(metrics.convert(proxy.size.width, to: .meters)), 0.3)
                     let heightM = max(Float(metrics.convert(proxy.size.height, to: .meters)), 0.2)
-                    let curve = model.curved ? Float(model.curveAmount) : 0.0
+                    // Flat while a sheet or file importer covers the window, so the curved edges
+                    // never come forward through the presentation and clip it.
+                    let curve = Float(model.displayedCurveAmount)
                     // Fixed depth: the content origin is the centre of this frame, so the
                     // window glass (the back face) is at z = -depth/2.
                     let depthM = Float(metrics.convert(PlayLayout.sceneDepth, to: .meters))

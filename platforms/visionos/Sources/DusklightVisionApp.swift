@@ -130,15 +130,32 @@ struct PlayWindow: View {
     }
 
     /// Overlays stand just in front of the picture, which is 1 mm in front of the glass.
+    /// Curved, the left and right edges bend forward by the sagitta, so the top-left FPS badge
+    /// (and the bottom-left UI-test controls) move forward by that edge depth plus a small
+    /// clearance and stay just ahead of the curved left edge, like the bottom status items.
     private var overlayZ: CGFloat {
-        CGFloat(metrics.convert(0.001, from: .meters)) + PlayLayout.overlayStandoff
+        let flat = CGFloat(metrics.convert(0.001, from: .meters)) + PlayLayout.overlayStandoff
+        // The 3D Portal placeholder replaces the curved picture, so there is no curved edge then.
+        // While a sheet or file importer covers the window the picture is drawn flat, so the
+        // badge follows the curvature actually drawn (model.displayedCurveAmount).
+        let curvedPictureShowing = model.displayedCurveAmount > 0
+            && model.renderMode != .immersivePortal
+            && !model.portalRendererActive
+        let forward = CurvedScreenGeometry.edgeOverlayForwardOffset(
+            width: 1280,
+            curved: curvedPictureShowing,
+            curveAmount: CGFloat(model.displayedCurveAmount)
+        )
+        return min(flat + forward, PlayLayout.sceneDepth)
     }
 
     /// Flat screen: pull the ornament back by the distance visionOS floats it forward.
     /// Curved: the left edge comes forward, so the pull-back shrinks as the curve grows.
     private var trayZ: CGFloat {
-        guard model.curved else { return -PlayLayout.trayStandoff }
-        let dz = CurvedScreenGeometry.trayFollow(width: 1280, curveAmount: CGFloat(model.curveAmount)).dz
+        // Follow the curvature actually drawn, so the tray returns to the flat edge while a
+        // sheet or file importer flattens the picture.
+        guard model.displayedCurveAmount > 0 else { return -PlayLayout.trayStandoff }
+        let dz = CurvedScreenGeometry.trayFollow(width: 1280, curveAmount: CGFloat(model.displayedCurveAmount)).dz
         let t = min(max(dz / PlayLayout.sceneDepth, 0), 1)
         return dz - PlayLayout.trayStandoff * (1 - t)
     }
