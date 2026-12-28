@@ -8,7 +8,7 @@ This fork of [Dusklight](https://github.com/TwilitRealm/dusklight) adds **Duskli
 - [CMake](https://cmake.org) 3.25 or later and [Ninja](https://ninja-build.org), for example `brew install cmake ninja`.
 - [Rust](https://rustup.rs) installed with `rustup`, plus the visionOS targets (see Build). The engine builds the Rust `nod` library for reading disc images.
 - Python 3, which Dusklight's build uses.
-- Git, to clone the repository and its submodules.
+- Git, to fetch the repository's submodules.
 - An Apple developer account added to Xcode, for signing the app.
 - An Apple Vision Pro with Developer Mode turned on, paired with Xcode.
 - A Bluetooth game controller paired with the headset.
@@ -16,17 +16,15 @@ This fork of [Dusklight](https://github.com/TwilitRealm/dusklight) adds **Duskli
 
 ## Game files
 
-Dusklight does not provide any copyrighted assets, and this repository contains none. Dump your own GameCube or Wii copy of Twilight Princess; the [Dolphin wiki](https://wiki.dolphin-emu.org/index.php?title=Ripping_Games) explains how. The app imports `.iso`, `.rvz` and `.gcm` images. You import the image inside the app after installing it (see First launch and importing your disc), so keep it somewhere the headset's Files picker can reach, such as iCloud Drive.
+You must supply your own legally obtained GameCube or Wii disc image of *The Legend of Zelda: Twilight Princess* (`.iso`, `.rvz`, or `.gcm`). This repository contains no game files. Keep it somewhere the headset's Files picker can reach, such as iCloud Drive (you import it inside the app after installing).
 
 ## Build
 
 Run these in Terminal.
 
-1. Clone this fork with its submodules:
+1. From an existing checkout of this repository, fetch its submodules:
 
    ```sh
-   git clone --recursive https://github.com/KateWilkins/dusklight.git dusklight-avp
-   cd dusklight-avp
    git submodule update --init --recursive
    ```
 
