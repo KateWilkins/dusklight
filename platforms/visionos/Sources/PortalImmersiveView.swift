@@ -5,7 +5,7 @@ import simd
 import SwiftUI
 import os
 
-private let portalLog = Logger(subsystem: "dev.trantor.dusklight.vision", category: "Immersive")
+private let portalLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.twilitrealm.dusk.vision", category: "Immersive")
 
 private func fmt(_ v: SIMD3<Float>) -> String {
     String(format: "(%.3f, %.3f, %.3f)", v.x, v.y, v.z)

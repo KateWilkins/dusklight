@@ -56,3 +56,6 @@ extract
 
 # Xcode user state
 xcuserdata/
+
+# Local visionOS signing and bundle identifier overrides
+platforms/visionos/Config/Local.xcconfig

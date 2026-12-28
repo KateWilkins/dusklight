@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import os
 
-private let cloudSaveLog = Logger(subsystem: "dev.trantor.dusklight.vision", category: "CloudSaves")
+private let cloudSaveLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.twilitrealm.dusk.vision", category: "CloudSaves")
 
 public enum CloudSaveSyncReason: String, Sendable {
     case launch

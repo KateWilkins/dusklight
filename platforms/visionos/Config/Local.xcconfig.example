@@ -1,0 +1,10 @@
+// Copy this file to Local.xcconfig (same folder) and fill in your own values.
+// Local.xcconfig is gitignored, so your signing details stay out of git.
+
+// Your Apple Developer Team ID (Xcode > Settings > Accounts, select your team).
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+
+// Bundle identifier for the app. The test bundles use this with .tests and
+// .uitests appended. Changing it installs the app as a separate app, with its
+// own container, disc image, mods and saves.
+DUSKLIGHT_BUNDLE_ID = dev.twilitrealm.dusk.vision

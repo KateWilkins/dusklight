@@ -604,7 +604,7 @@ final class PlayerModelTests: XCTestCase {
 
     func testUITestLaunchesUseClearedIsolatedSuiteWithoutTouchingStandard() {
         let suiteName = PlayerModel.uiTestDefaultsSuiteName
-        XCTAssertEqual(suiteName, "dev.trantor.dusklight.vision.uitests")
+        XCTAssertEqual(suiteName, "dev.twilitrealm.dusk.vision.uitests")
         let suite = UserDefaults(suiteName: suiteName)!
         let standard = UserDefaults.standard
         defer { suite.removePersistentDomain(forName: suiteName) }

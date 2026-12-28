@@ -1,6 +1,6 @@
 name: DusklightVision
 options:
-  bundleIdPrefix: dev.trantor.dusklight
+  bundleIdPrefix: dev.twilitrealm.dusk
   deploymentTarget:
     visionOS: "26.0"
   xcodeVersion: "16.0"
@@ -44,7 +44,7 @@ targets:
           UISceneConfigurations: {}
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.trantor.dusklight.vision
+        PRODUCT_BUNDLE_IDENTIFIER: $(DUSKLIGHT_BUNDLE_ID)
         PRODUCT_NAME: DusklightVision
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -57,13 +57,16 @@ targets:
   DusklightVisionTests:
     type: bundle.unit-test
     platform: visionOS
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     sources:
       - path: Tests
     dependencies:
       - target: DusklightVision
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.trantor.dusklight.vision.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(DUSKLIGHT_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DusklightVision.app/DusklightVision"
         BUNDLE_LOADER: "$(TEST_HOST)"
@@ -82,12 +85,15 @@ targets:
   DusklightVisionUITests:
     type: bundle.ui-testing
     platform: visionOS
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     sources:
       - path: UITests
     dependencies:
       - target: DusklightVision
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.trantor.dusklight.vision.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: $(DUSKLIGHT_BUNDLE_ID).uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: DusklightVision

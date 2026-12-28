@@ -1,0 +1,13 @@
+// Signing and bundle identifier defaults for DusklightVision and its test targets.
+//
+// The app target reaches this file through DusklightEngine.xcconfig; the two test
+// targets use it as their base configuration directly.
+//
+// To use your own Apple Developer team and bundle identifier without changing
+// tracked files, copy Local.xcconfig.example to Local.xcconfig (same folder) and
+// edit it. Local.xcconfig is gitignored.
+
+DUSKLIGHT_BUNDLE_ID = dev.twilitrealm.dusk.vision
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

@@ -7,8 +7,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Diagnostics for opening/closing ImmersiveSpaces (IPD probe and 3D Portal).
-/// Read on a Mac with: log stream --predicate 'subsystem == "dev.trantor.dusklight.vision"'
-let immersiveLog = Logger(subsystem: "dev.trantor.dusklight.vision", category: "Immersive")
+/// The subsystem is the app's bundle identifier.
+/// Read on a Mac with: log stream --predicate 'subsystem == "dev.twilitrealm.dusk.vision"'
+/// (or your own DUSKLIGHT_BUNDLE_ID from Local.xcconfig)
+let immersiveLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.twilitrealm.dusk.vision", category: "Immersive")
 
 func describe(_ result: OpenImmersiveSpaceAction.Result) -> String {
     switch result {

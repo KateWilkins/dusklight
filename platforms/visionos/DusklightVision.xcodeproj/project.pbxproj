@@ -95,6 +95,8 @@
 		EB342143532AF1657A4722C3 /* ModFileStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModFileStoreTests.swift; sourceTree = "<group>"; };
 		F38584C4FC84CD6A2DEAB21A /* DusklightVisionTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DusklightVisionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F578C2F25696E4962624FB74 /* DusklightEngine.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = DusklightEngine.xcconfig; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5C /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B5C6D /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Local.xcconfig.example; sourceTree = "<group>"; };
 		F5AE11C03DED0AE576A9D268 /* NativeBridgeStereoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridgeStereoTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -112,6 +114,8 @@
 			isa = PBXGroup;
 			children = (
 				F578C2F25696E4962624FB74 /* DusklightEngine.xcconfig */,
+				A1B2C3D4E5F60718293A4B5C /* Signing.xcconfig */,
+				B2C3D4E5F60718293A4B5C6D /* Local.xcconfig.example */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -448,7 +452,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DUSKLIGHT_BUNDLE_ID)";
 				PRODUCT_NAME = DusklightVision;
 				SDKROOT = xros;
 				SWIFT_OBJC_BRIDGING_HEADER = Bridge/DusklightVisionBridge.h;
@@ -458,6 +462,7 @@
 		};
 		44D8DA8C4BED10B46421133A /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F60718293A4B5C /* Signing.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -466,7 +471,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DUSKLIGHT_BUNDLE_ID).uitests";
 				SDKROOT = xros;
 				TARGETED_DEVICE_FAMILY = 7;
 				TEST_TARGET_NAME = DusklightVision;
@@ -475,6 +480,7 @@
 		};
 		556DFA9CB506E398D6CB83B4 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F60718293A4B5C /* Signing.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CLANG_CXX_LANGUAGE_STANDARD = "c++23";
@@ -495,7 +501,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DUSKLIGHT_BUNDLE_ID).tests";
 				SDKROOT = xros;
 				TARGETED_DEVICE_FAMILY = 7;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DusklightVision.app/DusklightVision";
@@ -504,6 +510,7 @@
 		};
 		94D7C86A44CF13787C4C59B1 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F60718293A4B5C /* Signing.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CLANG_CXX_LANGUAGE_STANDARD = "c++23";
@@ -524,7 +531,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DUSKLIGHT_BUNDLE_ID).tests";
 				SDKROOT = xros;
 				TARGETED_DEVICE_FAMILY = 7;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DusklightVision.app/DusklightVision";
@@ -593,6 +600,7 @@
 		};
 		E4FFD82BA28EF9A678344274 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F60718293A4B5C /* Signing.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
@@ -601,7 +609,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DUSKLIGHT_BUNDLE_ID).uitests";
 				SDKROOT = xros;
 				TARGETED_DEVICE_FAMILY = 7;
 				TEST_TARGET_NAME = DusklightVision;
@@ -620,7 +628,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.trantor.dusklight.vision;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DUSKLIGHT_BUNDLE_ID)";
 				PRODUCT_NAME = DusklightVision;
 				SDKROOT = xros;
 				SWIFT_OBJC_BRIDGING_HEADER = Bridge/DusklightVisionBridge.h;

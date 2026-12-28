@@ -270,7 +270,7 @@ public final class PlayerModel {
     /// Dedicated defaults suite used only by simulator UI-test launches, so every
     /// persisted setting starts clean for each test without touching the user's
     /// real standard defaults.
-    public static let uiTestDefaultsSuiteName = "dev.trantor.dusklight.vision.uitests"
+    public static let uiTestDefaultsSuiteName = "dev.twilitrealm.dusk.vision.uitests"
 
     /// Chooses the UserDefaults a launch should use. UI-test launches
     /// (-UITesting or -UITestControls) get a freshly cleared isolated suite,
