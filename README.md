@@ -5,6 +5,8 @@
     <a href="https://twilitrealm.dev">Official Website</a>
     •
     <a href="https://discord.gg/6NpMhefCK9">Discord</a>
+    •
+    <a href="https://github.com/edgytoast/avp-ports-index/blob/main/ports/dusklight.md"><img src="https://img.shields.io/badge/AVP_Ports_Index-listed-0A84FF" alt="Listed in the AVP Ports Index" align="absmiddle"></a>
   </p>
 </div>
 
