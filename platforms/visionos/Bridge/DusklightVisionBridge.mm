@@ -51,14 +51,14 @@ namespace {
 struct Vertex3D {
     simd_float3 position;
     simd_float3 normal;
-    simd_float4 color;
 };
 
 struct FrameUniforms {
     simd_float4x4 viewProj;
     simd_float4x4 model;
-    simd_float4 lightDir;
-    simd_float4 timeAndMode; // x=time, y=eyeIndex, z=mode, w=unused
+    simd_float4 lightDir;    // xyz = direction towards the key light (world)
+    simd_float4 cameraPos;   // xyz = eye position (world)
+    simd_float4 params;      // x = roughness, y = env mip count, z = exposure, w = frontal fill
 };
 
 static NSString* const kSceneShaderSource = @R"(
@@ -68,21 +68,22 @@ using namespace metal;
 struct VertexIn {
     float3 position [[attribute(0)]];
     float3 normal   [[attribute(1)]];
-    float4 color    [[attribute(2)]];
 };
 
 struct FrameUniforms {
     float4x4 viewProj;
     float4x4 model;
     float4   lightDir;
-    float4   timeAndMode;
+    float4   cameraPos;
+    float4   params;
 };
 
 struct VertexOut {
     float4 position [[position]];
     float3 worldNormal;
     float3 worldPos;
-    float4 color;
+    float3 objectPos;     // before the model transform: stable under rotation
+    float3 objectNormal;
 };
 
 vertex VertexOut dusk_scene_vs(VertexIn in [[stage_in]],
@@ -92,46 +93,183 @@ vertex VertexOut dusk_scene_vs(VertexIn in [[stage_in]],
     out.worldPos = wp.xyz;
     out.worldNormal = normalize((u.model * float4(in.normal, 0.0)).xyz);
     out.position = u.viewProj * wp;
-    out.color = in.color;
+    out.objectPos = in.position;
+    out.objectNormal = in.normal;
     return out;
+}
+
+// Gold, metallic = 1: base reflectance (F0) of gold.
+constant float3 kGoldF0 = float3(1.0, 0.766, 0.336);
+constant float kPi = 3.14159265;
+
+static float dusk_ggx(float ndh, float a) {
+    float a2 = a * a;
+    float d = ndh * ndh * (a2 - 1.0) + 1.0;
+    return a2 / max(kPi * d * d, 1e-6);
+}
+
+static float dusk_smith_g1(float ndx, float a) {
+    float k = a * 0.5;
+    return ndx / max(ndx * (1.0 - k) + k, 1e-5);
+}
+
+// Procedural value noise / fbm in object space (stable as the Triforce turns, identical per eye).
+static float dusk_hash(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+static float dusk_noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float a = dusk_hash(i);
+    float b = dusk_hash(i + float2(1.0, 0.0));
+    float c = dusk_hash(i + float2(0.0, 1.0));
+    float d = dusk_hash(i + float2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+static float dusk_fbm(float2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 5; ++i) {
+        v += amp * dusk_noise(p);
+        p = p * 2.07 + float2(13.1, 7.7);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+// Distance from an object-space point (xy) to the nearest edge of the Triforce triangle whose
+// centroid is 'c' (side kTriSide). Negative outside.
+constant float kTriSide = 0.86;
+constant float kTriInRadius = 0.86 * 0.8660254 / 3.0;
+
+static float dusk_tri_edge_distance(float2 p, float2 c) {
+    float2 q = p - c;
+    // Outward edge normals of an upward equilateral triangle: down, upper-left, upper-right.
+    float d0 = kTriInRadius + q.y;
+    float d1 = kTriInRadius - dot(q, float2(-0.8660254, 0.5));
+    float d2 = kTriInRadius - dot(q, float2( 0.8660254, 0.5));
+    return min(d0, min(d1, d2));
 }
 
 fragment float4 dusk_scene_fs(VertexOut in [[stage_in]],
-                              constant FrameUniforms& u [[buffer(1)]]) {
+                              constant FrameUniforms& u [[buffer(1)]],
+                              texturecube<float> env [[texture(0)]]) {
+    constexpr sampler envSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
     float3 N = normalize(in.worldNormal);
+    float3 V = normalize(u.cameraPos.xyz - in.worldPos);
+    if (dot(N, V) < 0.0) N = -N;
     float3 L = normalize(u.lightDir.xyz);
+    float3 H = normalize(L + V);
+    float3 R = reflect(-V, N);
+
+    // ---- Procedural worn gold surface, evaluated in object space ----
+    float3 op = in.objectPos;
+    float3 on = normalize(in.objectNormal);
+    float2 p = op.xy;
+    // Triangle centroids (must match buildTriforceGeometry).
+    float hTri = kTriSide * 0.8660254;
+    float dyT = (hTri - kTriSide * 0.03 * 0.8660254) * 0.5; // matches the 3% corner overlap
+    float yMid = ((dyT + 2.0 * hTri / 3.0) + (-dyT - hTri / 3.0)) * 0.5;
+    float2 cTop = float2(0.0, dyT - yMid);
+    float2 cBL = float2(-(kTriSide - kTriSide * 0.03) * 0.5, -dyT - yMid);
+    float2 cBR = float2( (kTriSide - kTriSide * 0.03) * 0.5, -dyT - yMid);
+    float2 cen = cTop;
+    float best = dusk_tri_edge_distance(p, cTop);
+    float dBL = dusk_tri_edge_distance(p, cBL);
+    float dBR = dusk_tri_edge_distance(p, cBR);
+    if (dBL > best) { best = dBL; cen = cBL; }
+    if (dBR > best) { best = dBR; cen = cBR; }
+    float edgeDist = max(best, 0.0); // metres from the nearest edge of this triangle
+
+    // Mottling: broad patches plus finer grain, slightly stretched like brushed metal.
+    float mottle = dusk_fbm(p * 7.0 + float2(3.1, 1.7));
+    float grain = dusk_fbm(float2(p.x * 9.0, p.y * 26.0) + 11.0);
+    float fine = dusk_noise(float2(p.x * 40.0, p.y * 150.0) + 5.0);
+    float patch = clamp((mottle - 0.5) * 2.6 + 0.5, 0.0, 1.0);
+
+    // Wear: concentrated near the edges and on the bevels / side walls, broken up by noise.
+    float bevelMask = 1.0 - smoothstep(0.55, 0.92, abs(on.z)); // 0 on front/back faces, 1 on bevels/sides
+    float edgeWear = 1.0 - smoothstep(0.0, 0.11, edgeDist);
+    float wearNoise = dusk_fbm(p * 16.0 + float2(op.z * 9.0, 4.0));
+    float wear = clamp(edgeWear * (0.55 + 1.0 * wearNoise) + bevelMask * (0.45 + 0.7 * wearNoise), 0.0, 1.0);
+    // A few darker worn speckles across the faces.
+    float speck = smoothstep(0.62, 0.80, dusk_fbm(p * 22.0 + 2.0)) * 0.45;
+
+    float3 goldBright = float3(1.0, 0.80, 0.36);
+    float3 goldOchre = float3(0.80, 0.52, 0.16);
+    float3 wornTint = float3(0.62, 0.30, 0.10);
+    float3 tint = mix(goldOchre, goldBright, patch);
+    tint *= 0.92 + 0.22 * (grain - 0.5) + 0.10 * (fine - 0.5);
+    tint = mix(tint, wornTint, clamp(wear * 0.8 + speck, 0.0, 0.85));
+
+    float roughness = clamp(u.params.x + (mottle - 0.5) * 0.10 + (grain - 0.5) * 0.06 + wear * 0.18 + speck * 0.1, 0.06, 0.6);
+    float a = roughness * roughness;
     float ndl = max(dot(N, L), 0.0);
-    float rim = pow(1.0 - max(dot(N, float3(0.0, 0.0, 1.0)), 0.0), 2.5);
-    float3 ambient = in.color.rgb * 0.28;
-    float3 diffuse = in.color.rgb * ndl * 0.85;
-    float3 twilightRim = float3(0.18, 0.82, 0.78) * rim * 0.35;
-    // Subtle distance twilight fog
-    float dist = clamp(fabs(in.worldPos.z) / 14.0, 0.0, 1.0);
-    float3 fogColor = float3(0.05, 0.10, 0.16);
-    float3 lit = mix(ambient + diffuse + twilightRim, fogColor, dist * 0.45);
-    return float4(lit, in.color.a);
+    float ndv = max(dot(N, V), 1e-3);
+    float ndh = max(dot(N, H), 0.0);
+    float vdh = max(dot(V, H), 0.0);
+
+    float3 F0 = kGoldF0 * tint;
+    float3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
+    float D = dusk_ggx(ndh, a);
+    float G = dusk_smith_g1(ndl, a) * dusk_smith_g1(ndv, a);
+    float3 keySpec = F * (D * G / max(4.0 * ndv * ndl, 1e-4)) * ndl * 3.2;
+
+    // Environment reflection, blurred by roughness through the cube mip chain.
+    float lod = roughness * (u.params.y - 1.0);
+    float3 envColor = env.sample(envSampler, R, level(lod)).rgb;
+    float3 Fr = F0 + (max(float3(1.0 - roughness), F0) - F0) * pow(1.0 - ndv, 5.0);
+    float3 reflection = envColor * Fr;
+
+    // Soft fill lights from the front so every front face stays a bright gold at any turn angle.
+    float3 L2 = normalize(float3(0.7, -0.2, 0.6));
+    float fill = max(dot(N, L2), 0.0) * 0.06;
+    float front = max(dot(N, float3(0.0, 0.0, 1.0)), 0.0);
+    float3 color = keySpec + reflection + F0 * (fill + front * u.params.w);
+
+    color *= u.params.z;
+    // Luminance-preserving Reinhard keeps the gold hue in the highlights. The eye texture is linear,
+    // and the compositor applies the display encoding, so no gamma is applied here.
+    float lum = dot(color, float3(0.2126, 0.7152, 0.0722));
+    color = color / (1.0 + lum);
+    return float4(color, 1.0);
 }
 
-struct HudVertex {
-    float2 pos;
-    float4 color;
-};
-
-struct HudOut {
+struct BgOut {
     float4 position [[position]];
-    float4 color;
+    float3 worldPos;
 };
 
-vertex HudOut dusk_hud_vs(const device HudVertex* verts [[buffer(0)]],
-                          uint vid [[vertex_id]]) {
-    HudOut out;
-    out.position = float4(verts[vid].pos, 0.0, 1.0);
-    out.color = verts[vid].color;
+vertex BgOut dusk_bg_vs(VertexIn in [[stage_in]],
+                        constant FrameUniforms& u [[buffer(1)]]) {
+    BgOut out;
+    float4 wp = u.model * float4(in.position, 1.0);
+    out.worldPos = wp.xyz;
+    out.position = u.viewProj * wp;
     return out;
 }
 
-fragment float4 dusk_hud_fs(HudOut in [[stage_in]]) {
-    return in.color;
+// Deep, subtle dark backdrop on a far plane (well behind the convergence plane, so it has
+// uncrossed stereo parallax): a soft blue-violet glow behind the Triforce fading to near-black,
+// with faint, far-away vertical bands of light.
+fragment float4 dusk_bg_fs(BgOut in [[stage_in]]) {
+    // Plane is centred at the origin in x/y; map metres to an approximate 0..1 frame.
+    float2 p = float2(in.worldPos.x / 16.0 + 0.5, 0.5 - in.worldPos.y / 9.0);
+    float2 c = (p - float2(0.5, 0.5)) * float2(1.78, 1.0);
+    float r = length(c);
+    float3 edge = float3(0.006, 0.007, 0.012);
+    float3 centre = float3(0.040, 0.036, 0.070);
+    float3 col = mix(centre, edge, smoothstep(0.05, 0.95, r));
+    float bands = 0.5 + 0.5 * sin(in.worldPos.x * 6.2831853 / 2.3 + 0.8);
+    bands = pow(bands, 6.0);
+    float bandFade = smoothstep(0.0, 0.35, r) * (1.0 - smoothstep(0.6, 1.1, r));
+    col += float3(0.034, 0.036, 0.052) * bands * bandFade;
+    return float4(col, 1.0);
 }
 
 struct BlitOut {
@@ -197,6 +335,14 @@ static simd_float4x4 makeTranslation(float x, float y, float z) {
     return m;
 }
 
+static simd_float4x4 makeScale(float s) {
+    simd_float4x4 m = matrix_identity_float4x4;
+    m.columns[0].x = s;
+    m.columns[1].y = s;
+    m.columns[2].z = s;
+    return m;
+}
+
 static simd_float4x4 makeRotationY(float rad) {
     float c = cosf(rad), s = sinf(rad);
     simd_float4x4 m = matrix_identity_float4x4;
@@ -205,133 +351,129 @@ static simd_float4x4 makeRotationY(float rad) {
     return m;
 }
 
+static constexpr float kTriforceZ = -3.35f;
+static constexpr float kBackgroundZ = -16.0f;
+static constexpr float kTriforceY = 0.16f;
+static constexpr float kTriforceScale = 1.5f;
+
 static inline simd_float3 v3(float x, float y, float z) { return simd_make_float3(x, y, z); }
 static inline simd_float4 v4(float x, float y, float z, float w) { return simd_make_float4(x, y, z, w); }
 static inline simd_float2 v2(float x, float y) { return simd_make_float2(x, y); }
 
-static void pushQuad(std::vector<Vertex3D>& v, simd_float3 a, simd_float3 b, simd_float3 c, simd_float3 d, simd_float3 n, simd_float4 col) {
-    v.push_back({a, n, col});
-    v.push_back({b, n, col});
-    v.push_back({c, n, col});
-    v.push_back({a, n, col});
-    v.push_back({c, n, col});
-    v.push_back({d, n, col});
+static void pushTri(std::vector<Vertex3D>& v, simd_float3 a, simd_float3 b, simd_float3 c, simd_float3 n) {
+    v.push_back({a, n});
+    v.push_back({b, n});
+    v.push_back({c, n});
 }
 
-static void pushBox(std::vector<Vertex3D>& v, simd_float3 center, simd_float3 halfExt, simd_float4 col) {
-    float x0 = center.x - halfExt.x, x1 = center.x + halfExt.x;
-    float y0 = center.y - halfExt.y, y1 = center.y + halfExt.y;
-    float z0 = center.z - halfExt.z, z1 = center.z + halfExt.z;
-
-    pushQuad(v, v3(x0,y0,z1), v3(x1,y0,z1), v3(x1,y1,z1), v3(x0,y1,z1), v3(0,0,1), col);
-    pushQuad(v, v3(x1,y0,z0), v3(x0,y0,z0), v3(x0,y1,z0), v3(x1,y1,z0), v3(0,0,-1), col);
-    pushQuad(v, v3(x0,y0,z0), v3(x0,y0,z1), v3(x0,y1,z1), v3(x0,y1,z0), v3(-1,0,0), col);
-    pushQuad(v, v3(x1,y0,z1), v3(x1,y0,z0), v3(x1,y1,z0), v3(x1,y1,z1), v3(1,0,0), col);
-    pushQuad(v, v3(x0,y1,z1), v3(x1,y1,z1), v3(x1,y1,z0), v3(x0,y1,z0), v3(0,1,0), col);
-    pushQuad(v, v3(x0,y0,z0), v3(x1,y0,z0), v3(x1,y0,z1), v3(x0,y0,z1), v3(0,-1,0), col);
+// Quad a-b-c-d (in order around the face) with a flat normal.
+static void pushQuadN(std::vector<Vertex3D>& v, simd_float3 a, simd_float3 b, simd_float3 c, simd_float3 d, simd_float3 n) {
+    pushTri(v, a, b, c, n);
+    pushTri(v, a, c, d, n);
 }
 
-static void pushTriPrism(std::vector<Vertex3D>& v, simd_float3 center, float size, float depth, simd_float4 col) {
-    float h = size * 0.866f;
-    float zF = center.z + depth * 0.5f;
-    float zB = center.z - depth * 0.5f;
-    simd_float3 t0 = v3(center.x, center.y + h * 0.6f, zF);
-    simd_float3 t1 = v3(center.x - size * 0.5f, center.y - h * 0.4f, zF);
-    simd_float3 t2 = v3(center.x + size * 0.5f, center.y - h * 0.4f, zF);
-
-    simd_float3 b0 = v3(t0.x, t0.y, zB);
-    simd_float3 b1 = v3(t1.x, t1.y, zB);
-    simd_float3 b2 = v3(t2.x, t2.y, zB);
-
-    v.push_back({t0, v3(0,0,1), col}); v.push_back({t1, v3(0,0,1), col}); v.push_back({t2, v3(0,0,1), col});
-    v.push_back({b0, v3(0,0,-1), col}); v.push_back({b2, v3(0,0,-1), col}); v.push_back({b1, v3(0,0,-1), col});
-
-    simd_float4 sideCol = v4(col.x * 0.82f, col.y * 0.82f, col.z * 0.82f, col.w);
-    pushQuad(v, t0, b0, b1, t1, simd_normalize(v3(-0.866f, 0.5f, 0)), sideCol);
-    pushQuad(v, t1, b1, b2, t2, v3(0, -1, 0), sideCol);
-    pushQuad(v, t2, b2, b0, t0, simd_normalize(v3(0.866f, 0.5f, 0)), sideCol);
-}
-
-static std::vector<Vertex3D> buildEnvironmentGeometry() {
-    std::vector<Vertex3D> v;
-    v.reserve(2048);
-
-    for (int gz = 0; gz < 9; ++gz) {
-        for (int gx = -5; gx <= 5; ++gx) {
-            bool accent = ((gx + gz) & 1) == 0;
-            simd_float4 tileCol = accent
-                ? v4(0.11f, 0.19f, 0.26f, 1.0f)
-                : v4(0.07f, 0.13f, 0.19f, 1.0f);
-            float x = gx * 0.58f;
-            float z = -1.6f - gz * 0.65f;
-            pushBox(v, v3(x, -0.88f, z), v3(0.27f, 0.03f, 0.30f), tileCol);
-        }
-    }
-
-    simd_float4 stone = v4(0.24f, 0.33f, 0.40f, 1.0f);
-    simd_float4 cyanRune = v4(0.16f, 0.88f, 0.82f, 1.0f);
-    const simd_float3 pillars[] = {
-        v3(-1.35f, 0.05f, -2.1f),
-        v3( 1.35f, 0.05f, -2.1f),
-        v3(-1.80f, 0.15f, -3.6f),
-        v3( 1.80f, 0.15f, -3.6f),
-        v3(-1.15f, 0.20f, -5.2f),
-        v3( 1.15f, 0.20f, -5.2f),
+// One solid upward equilateral triangle of the Triforce: a prism with a small flat bevel
+// around the front and back rims. 'centre' is the triangle centroid. Flat per-face normals.
+// 'zOffset' shifts the whole triangle in z so overlapping corners of neighbouring triangles never share a plane.
+static void pushBevelledTriPrism(std::vector<Vertex3D>& v, simd_float2 centre, float side, float thickness, float bevel, float zOffset) {
+    const float h = side * 0.8660254f;
+    const float inRadius = h / 3.0f;
+    // CCW as seen from the front (+Z): top, bottom-left, bottom-right.
+    simd_float2 outer[3] = {
+        simd_make_float2(centre.x, centre.y + 2.0f * h / 3.0f),
+        simd_make_float2(centre.x - side * 0.5f, centre.y - h / 3.0f),
+        simd_make_float2(centre.x + side * 0.5f, centre.y - h / 3.0f),
     };
-    for (const auto& p : pillars) {
-        pushBox(v, p, v3(0.16f, 0.95f, 0.16f), stone);
-        pushBox(v, v3(p.x, p.y + 0.25f, p.z), v3(0.18f, 0.06f, 0.18f), cyanRune);
-        pushBox(v, v3(p.x, p.y - 0.35f, p.z), v3(0.18f, 0.05f, 0.18f), cyanRune);
-    }
+    const float insetScale = std::max(0.05f, (inRadius - bevel) / inRadius);
+    simd_float2 inner[3];
+    for (int i = 0; i < 3; ++i) inner[i] = centre + (outer[i] - centre) * insetScale;
 
-    pushBox(v, v3(0.0f, 1.15f, -5.2f), v3(1.35f, 0.12f, 0.18f), stone);
-    pushBox(v, v3(0.0f, 1.15f, -5.18f), v3(0.95f, 0.04f, 0.19f), cyanRune);
-    return v;
+    const float zF = thickness * 0.5f;
+    const float zB = -thickness * 0.5f;
+    const float zFR = zF - bevel;
+    const float zBR = zB + bevel;
+    auto P = [zOffset](simd_float2 p, float z) { return v3(p.x, p.y, z + zOffset); };
+
+    pushTri(v, P(inner[0], zF), P(inner[1], zF), P(inner[2], zF), v3(0, 0, 1));
+    pushTri(v, P(inner[0], zB), P(inner[2], zB), P(inner[1], zB), v3(0, 0, -1));
+
+    for (int i = 0; i < 3; ++i) {
+        int j = (i + 1) % 3;
+        // Outward side normal of edge i->j for a CCW triangle: rotate the edge by -90 degrees.
+        simd_float2 e = outer[j] - outer[i];
+        simd_float2 n2 = simd_normalize(simd_make_float2(e.y, -e.x));
+        simd_float3 sideN = v3(n2.x, n2.y, 0.0f);
+
+        pushQuadN(v, P(outer[i], zFR), P(outer[j], zFR), P(outer[j], zBR), P(outer[i], zBR), sideN);
+        simd_float3 fbN = simd_normalize(sideN + v3(0, 0, 1));
+        pushQuadN(v, P(inner[i], zF), P(inner[j], zF), P(outer[j], zFR), P(outer[i], zFR), fbN);
+        simd_float3 bbN = simd_normalize(sideN + v3(0, 0, -1));
+        pushQuadN(v, P(outer[i], zBR), P(outer[j], zBR), P(inner[j], zB), P(inner[i], zB), bbN);
+    }
 }
 
+// The classic Triforce: three upward equilateral triangles (top, bottom-left, bottom-right)
+// whose corners overlap slightly (about 3% of an edge length), leaving the central inverted
+// triangle open but slightly smaller. Each triangle sits at a slightly different z so the
+// overlapping corners cannot z-fight. Centred on the origin.
 static std::vector<Vertex3D> buildTriforceGeometry() {
     std::vector<Vertex3D> v;
     v.reserve(256);
-    simd_float4 gold = v4(0.98f, 0.80f, 0.22f, 1.0f);
-    float s = 0.42f;
-    float h = s * 0.866f;
-    pushTriPrism(v, v3( 0.0f,        h * 0.55f, 0.0f), s, 0.11f, gold);
-    pushTriPrism(v, v3(-s * 0.52f,  -h * 0.45f, 0.0f), s, 0.11f, gold);
-    pushTriPrism(v, v3( s * 0.52f,  -h * 0.45f, 0.0f), s, 0.11f, gold);
+    const float s = 0.86f;        // side of each small triangle
+    const float overlap = s * 0.03f; // corner overlap, about 3% of the edge length
+    const float thickness = 0.17f;
+    const float bevel = 0.028f;
+    const float h = s * 0.8660254f;
+    const float dx = (s - overlap) * 0.5f;
+    const float dy = (h - overlap * 0.8660254f) * 0.5f;
+    const float zStep = 0.004f;
 
-    simd_float4 shard = v4(0.22f, 0.92f, 0.88f, 1.0f);
-    pushBox(v, v3(-0.75f,  0.30f,  0.35f), v3(0.055f, 0.11f, 0.055f), shard);
-    pushBox(v, v3( 0.75f, -0.15f, -0.35f), v3(0.055f, 0.11f, 0.055f), shard);
-    pushBox(v, v3( 0.00f,  0.68f, -0.45f), v3(0.055f, 0.11f, 0.055f), shard);
+    const float yMid = ((dy + 2.0f * h / 3.0f) + (-dy - h / 3.0f)) * 0.5f;
+    pushBevelledTriPrism(v, simd_make_float2(0.0f,  dy - yMid), s, thickness, bevel, zStep);
+    pushBevelledTriPrism(v, simd_make_float2(-dx,  -dy - yMid), s, thickness, bevel, 0.0f);
+    pushBevelledTriPrism(v, simd_make_float2( dx,  -dy - yMid), s, thickness, bevel, -zStep);
     return v;
 }
 
-struct HudVertexCPU {
-    simd_float2 pos;
-    simd_float4 color;
-};
+// Procedural studio environment for the gold reflections: dark surroundings, a bright warm
+// key softbox upper left, a narrow cool strip light on the right, a broad cool fill on the left
+// and a warm horizon band. Generated at startup; no image assets.
+static simd_float3 studioEnvironment(simd_float3 d) {
+    d = simd_normalize(d);
+    float y = d.y;
+    simd_float3 col = simd_mix(v3(0.05f, 0.04f, 0.03f), v3(0.10f, 0.10f, 0.13f), std::clamp(y * 0.5f + 0.5f, 0.0f, 1.0f));
+    float horizon = expf(-y * y * 30.0f);
+    col += v3(0.30f, 0.22f, 0.12f) * horizon;
 
-static std::vector<HudVertexCPU> buildHudGeometry() {
-    std::vector<HudVertexCPU> v;
-    auto addRect = [&](float x0, float y0, float x1, float y1, simd_float4 c) {
-        v.push_back({v2(x0, y0), c});
-        v.push_back({v2(x1, y0), c});
-        v.push_back({v2(x1, y1), c});
-        v.push_back({v2(x0, y0), c});
-        v.push_back({v2(x1, y1), c});
-        v.push_back({v2(x0, y1), c});
+    auto spot = [&](simd_float3 dir, float power, float intensity, simd_float3 tint) {
+        float c = std::max(simd_dot(d, simd_normalize(dir)), 0.0f);
+        col += tint * (powf(c, power) * intensity);
     };
-    simd_float4 heartRed = v4(0.92f, 0.22f, 0.28f, 0.92f);
-    simd_float4 heartBorder = v4(0.10f, 0.12f, 0.16f, 0.72f);
-    for (int i = 0; i < 6; ++i) {
-        float x = -0.88f + i * 0.052f;
-        float y = 0.82f;
-        addRect(x - 0.004f, y - 0.006f, x + 0.038f, y + 0.048f, heartBorder);
-        addRect(x, y, x + 0.034f, y + 0.042f, heartRed);
+    spot(v3(-0.30f, 0.45f, 0.85f), 14.0f, 5.0f, v3(1.0f, 0.95f, 0.84f));
+    spot(v3(0.05f, 0.05f, 1.0f), 2.5f, 0.9f, v3(1.0f, 0.90f, 0.70f));   // broad frontal fill
+    spot(v3(0.80f, 0.10f, 0.55f), 120.0f, 9.0f, v3(0.85f, 0.90f, 1.0f));
+    spot(v3(-0.85f, -0.10f, 0.35f), 30.0f, 1.6f, v3(0.55f, 0.65f, 0.95f));
+    spot(v3(0.15f, 0.30f, -0.95f), 40.0f, 4.0f, v3(1.0f, 0.80f, 0.50f));
+    spot(v3(0.0f, -0.8f, 0.6f), 3.0f, 0.9f, v3(0.9f, 0.72f, 0.42f));
+    return col;
+}
+
+static simd_float3 cubeDirection(int face, float u, float v) {
+    switch (face) {
+        case 0: return v3( 1.0f, -v, -u);
+        case 1: return v3(-1.0f, -v,  u);
+        case 2: return v3( u,  1.0f,  v);
+        case 3: return v3( u, -1.0f, -v);
+        case 4: return v3( u, -v,  1.0f);
+        default: return v3(-u, -v, -1.0f);
     }
-    addRect(-0.88f, -0.88f, -0.72f, -0.81f, v4(0.08f, 0.14f, 0.18f, 0.72f));
-    addRect(-0.87f, -0.87f, -0.83f, -0.82f, v4(0.18f, 0.88f, 0.45f, 0.95f));
-    return v;
+}
+
+static uint16_t floatToHalf(float f) {
+    __fp16 h = (__fp16)f;
+    uint16_t bits;
+    memcpy(&bits, &h, sizeof(bits));
+    return bits;
 }
 
 } // namespace
@@ -342,16 +484,15 @@ struct DuskVisionBridge {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLRenderPipelineState> scenePipeline = nil;
-    id<MTLRenderPipelineState> hudPipeline = nil;
+    id<MTLRenderPipelineState> backgroundPipeline = nil;
     id<MTLDepthStencilState> depthState = nil;
-    id<MTLDepthStencilState> hudDepthState = nil;
+    id<MTLDepthStencilState> backgroundDepthState = nil;
 
-    id<MTLBuffer> envVertexBuffer = nil;
-    NSUInteger envVertexCount = 0;
     id<MTLBuffer> triforceVertexBuffer = nil;
     NSUInteger triforceVertexCount = 0;
-    id<MTLBuffer> hudVertexBuffer = nil;
-    NSUInteger hudVertexCount = 0;
+    id<MTLBuffer> backgroundVertexBuffer = nil;
+    id<MTLTexture> environmentCube = nil;
+    float environmentMipCount = 1.0f;
 
     id<MTLTexture> eyeColor[2] = {nil, nil};
     id<MTLTexture> eyeDepth[2] = {nil, nil};
@@ -432,9 +573,6 @@ struct DuskVisionBridge {
         vd.attributes[1].format = MTLVertexFormatFloat3;
         vd.attributes[1].offset = offsetof(Vertex3D, normal);
         vd.attributes[1].bufferIndex = 0;
-        vd.attributes[2].format = MTLVertexFormatFloat4;
-        vd.attributes[2].offset = offsetof(Vertex3D, color);
-        vd.attributes[2].bufferIndex = 0;
         vd.layouts[0].stride = sizeof(Vertex3D);
 
         MTLRenderPipelineDescriptor* pd = [[MTLRenderPipelineDescriptor alloc] init];
@@ -449,19 +587,15 @@ struct DuskVisionBridge {
             return false;
         }
 
-        MTLRenderPipelineDescriptor* hpd = [[MTLRenderPipelineDescriptor alloc] init];
-        hpd.vertexFunction = [lib newFunctionWithName:@"dusk_hud_vs"];
-        hpd.fragmentFunction = [lib newFunctionWithName:@"dusk_hud_fs"];
-        hpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
-        hpd.colorAttachments[0].blendingEnabled = YES;
-        hpd.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
-        hpd.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-        hpd.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-        hpd.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-        hpd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-        hudPipeline = [device newRenderPipelineStateWithDescriptor:hpd error:&err];
-        if (!hudPipeline) {
-            NSLog(@"[DusklightVisionBridge] HUD PSO error: %@", err);
+        MTLRenderPipelineDescriptor* bgpd = [[MTLRenderPipelineDescriptor alloc] init];
+        bgpd.vertexFunction = [lib newFunctionWithName:@"dusk_bg_vs"];
+        bgpd.fragmentFunction = [lib newFunctionWithName:@"dusk_bg_fs"];
+        bgpd.vertexDescriptor = vd;
+        bgpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+        bgpd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+        backgroundPipeline = [device newRenderPipelineStateWithDescriptor:bgpd error:&err];
+        if (!backgroundPipeline) {
+            NSLog(@"[DusklightVisionBridge] Background PSO error: %@", err);
             return false;
         }
 
@@ -469,16 +603,21 @@ struct DuskVisionBridge {
         dsd.depthCompareFunction = MTLCompareFunctionLess;
         dsd.depthWriteEnabled = YES;
         depthState = [device newDepthStencilStateWithDescriptor:dsd];
-        MTLDepthStencilDescriptor* hdsd = [[MTLDepthStencilDescriptor alloc] init];
-        hdsd.depthCompareFunction = MTLCompareFunctionAlways;
-        hdsd.depthWriteEnabled = NO;
-        hudDepthState = [device newDepthStencilStateWithDescriptor:hdsd];
+        MTLDepthStencilDescriptor* bgdsd = [[MTLDepthStencilDescriptor alloc] init];
+        bgdsd.depthCompareFunction = MTLCompareFunctionAlways;
+        bgdsd.depthWriteEnabled = NO;
+        backgroundDepthState = [device newDepthStencilStateWithDescriptor:bgdsd];
 
-        auto envVerts = buildEnvironmentGeometry();
-        envVertexCount = envVerts.size();
-        envVertexBuffer = [device newBufferWithBytes:envVerts.data()
-                                              length:envVerts.size() * sizeof(Vertex3D)
-                                             options:MTLResourceStorageModeShared];
+        // Large far plane behind the Triforce.
+        {
+            const float hw = 60.0f, hh = 40.0f, z = kBackgroundZ;
+            const simd_float3 n = v3(0, 0, 1);
+            Vertex3D bg[6] = {
+                {v3(-hw, -hh, z), n}, {v3(hw, -hh, z), n}, {v3(hw, hh, z), n},
+                {v3(-hw, -hh, z), n}, {v3(hw, hh, z), n}, {v3(-hw, hh, z), n},
+            };
+            backgroundVertexBuffer = [device newBufferWithBytes:bg length:sizeof(bg) options:MTLResourceStorageModeShared];
+        }
 
         auto triVerts = buildTriforceGeometry();
         triforceVertexCount = triVerts.size();
@@ -486,11 +625,10 @@ struct DuskVisionBridge {
                                                    length:triVerts.size() * sizeof(Vertex3D)
                                                   options:MTLResourceStorageModeShared];
 
-        auto hudVerts = buildHudGeometry();
-        hudVertexCount = hudVerts.size();
-        hudVertexBuffer = [device newBufferWithBytes:hudVerts.data()
-                                              length:hudVerts.size() * sizeof(HudVertexCPU)
-                                             options:MTLResourceStorageModeShared];
+        if (!buildEnvironmentCube()) {
+            NSLog(@"[DusklightVisionBridge] Failed to build the placeholder environment map");
+            return false;
+        }
 
         MTLTextureDescriptor* colorDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
                                                                                              width:width
@@ -553,6 +691,47 @@ struct DuskVisionBridge {
         return true;
     }
 
+    bool buildEnvironmentCube() {
+        const NSUInteger size = 128;
+        MTLTextureDescriptor* cd = [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                                         size:size
+                                                                                    mipmapped:YES];
+        cd.usage = MTLTextureUsageShaderRead;
+        cd.storageMode = MTLStorageModeShared;
+        environmentCube = [device newTextureWithDescriptor:cd];
+        if (!environmentCube) return false;
+
+        std::vector<uint16_t> texels(size * size * 4);
+        for (int face = 0; face < 6; ++face) {
+            for (NSUInteger y = 0; y < size; ++y) {
+                for (NSUInteger x = 0; x < size; ++x) {
+                    float u = 2.0f * ((float)x + 0.5f) / (float)size - 1.0f;
+                    float v = 2.0f * ((float)y + 0.5f) / (float)size - 1.0f;
+                    simd_float3 c = studioEnvironment(cubeDirection(face, u, v));
+                    size_t i = (y * size + x) * 4;
+                    texels[i + 0] = floatToHalf(c.x);
+                    texels[i + 1] = floatToHalf(c.y);
+                    texels[i + 2] = floatToHalf(c.z);
+                    texels[i + 3] = floatToHalf(1.0f);
+                }
+            }
+            [environmentCube replaceRegion:MTLRegionMake2D(0, 0, size, size)
+                               mipmapLevel:0
+                                     slice:(NSUInteger)face
+                                 withBytes:texels.data()
+                               bytesPerRow:size * 4 * sizeof(uint16_t)
+                             bytesPerImage:size * size * 4 * sizeof(uint16_t)];
+        }
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        [blit generateMipmapsForTexture:environmentCube];
+        [blit endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        environmentMipCount = (float)environmentCube.mipmapLevelCount;
+        return true;
+    }
+
     void renderEyePass(id<MTLCommandBuffer> cmdBuf, int eye, simd_float4x4 viewMtx, simd_float4x4 projMtx) {
         MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
         rpd.colorAttachments[0].texture = eyeColor[eye];
@@ -567,37 +746,40 @@ struct DuskVisionBridge {
         id<MTLRenderCommandEncoder> enc = [cmdBuf renderCommandEncoderWithDescriptor:rpd];
         if (!enc) return;
 
+        // Dark backdrop, drawn in screen space at the far plane.
+        [enc setRenderPipelineState:backgroundPipeline];
+        [enc setDepthStencilState:backgroundDepthState];
+        FrameUniforms uBg{};
+        uBg.viewProj = simd_mul(projMtx, viewMtx);
+        uBg.model = matrix_identity_float4x4;
+        [enc setVertexBuffer:backgroundVertexBuffer offset:0 atIndex:0];
+        [enc setVertexBytes:&uBg length:sizeof(uBg) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+
         [enc setRenderPipelineState:scenePipeline];
         [enc setDepthStencilState:depthState];
 
         simd_float4x4 vp = simd_mul(projMtx, viewMtx);
-        FrameUniforms uEnv{};
-        uEnv.viewProj = vp;
-        uEnv.model = matrix_identity_float4x4;
-        uEnv.lightDir = simd_make_float4(0.45f, 0.85f, 0.65f, 0.0f);
-        uEnv.timeAndMode = simd_make_float4((float)animTime, (float)eye, (float)renderMode.load(), 1.0f);
+        // The placeholder views are pure translations, so the eye position is the negated translation.
+        simd_float3 camPos = -viewMtx.columns[3].xyz;
 
-        [enc setVertexBuffer:envVertexBuffer offset:0 atIndex:0];
-        [enc setVertexBytes:&uEnv length:sizeof(uEnv) atIndex:1];
-        [enc setFragmentBytes:&uEnv length:sizeof(uEnv) atIndex:1];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:envVertexCount];
-
-        // Rotating floating Triforce at z = -3.0 m
-        float bob = sinf((float)animTime * 1.8f) * 0.08f;
-        simd_float4x4 triModel = simd_mul(makeTranslation(0.0f, 0.12f + bob, -3.0f), makeRotationY((float)animTime * 0.85f));
-        FrameUniforms uTri = uEnv;
+        // Large gold Triforce just behind the convergence plane (z = -3 m), so it sits
+        // slightly behind the window glass. Slow yaw oscillation keeps the front face visible.
+        const float yaw = sinf((float)animTime * 0.45f) * 0.24f;
+        const float bob = sinf((float)animTime * 0.9f) * 0.025f;
+        simd_float4x4 triModel = simd_mul(makeTranslation(0.0f, kTriforceY + bob, kTriforceZ),
+                                          simd_mul(makeRotationY(yaw), makeScale(kTriforceScale)));
+        FrameUniforms uTri{};
+        uTri.viewProj = vp;
         uTri.model = triModel;
+        uTri.lightDir = simd_make_float4(-0.45f, 0.75f, 0.65f, 0.0f);
+        uTri.cameraPos = simd_make_float4(camPos.x, camPos.y, camPos.z, 1.0f);
+        uTri.params = simd_make_float4(0.22f, environmentMipCount, 1.0f, 0.22f);
         [enc setVertexBuffer:triforceVertexBuffer offset:0 atIndex:0];
         [enc setVertexBytes:&uTri length:sizeof(uTri) atIndex:1];
         [enc setFragmentBytes:&uTri length:sizeof(uTri) atIndex:1];
+        [enc setFragmentTexture:environmentCube atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:triforceVertexCount];
-
-        if (hudPipeline && hudVertexBuffer && hudVertexCount > 0) {
-            [enc setRenderPipelineState:hudPipeline];
-            [enc setDepthStencilState:hudDepthState];
-            [enc setVertexBuffer:hudVertexBuffer offset:0 atIndex:0];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:hudVertexCount];
-        }
 
         [enc endEncoding];
     }
