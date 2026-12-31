@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		024436CDF1F4FF4E73FD1C29 /* StereoScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */; };
+		044BB9B9ADEF48B5B8BC5354 /* PortalWorldScaleModeToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 523FA2468D8E70E8549E1C70 /* PortalWorldScaleModeToggle.swift */; };
 		0BA6E6B513FE31CDB36D1F03 /* PortalProjectionMathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 291164CCE524CDDDFF9A7F2A /* PortalProjectionMathTests.swift */; };
 		1DDCE07635D7F661BFDB9D21 /* DusklightVisionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EADED93EDCFE94A4E176CC9A /* DusklightVisionUITests.swift */; };
 		2958924990CB9E7F7D06BBB5 /* PortalImmersiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */; };
@@ -72,6 +73,7 @@
 		3D230D691DD379B963C176CE /* res */ = {isa = PBXFileReference; lastKnownFileType = folder; name = res; path = ../../res; sourceTree = SOURCE_ROOT; };
 		45980F05638310F44764ECC3 /* GamepadEventClaimTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamepadEventClaimTests.swift; sourceTree = "<group>"; };
 		4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoScreenView.swift; sourceTree = "<group>"; };
+		523FA2468D8E70E8549E1C70 /* PortalWorldScaleModeToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortalWorldScaleModeToggle.swift; sourceTree = "<group>"; };
 		5B16C7F79111E5A6E42DCCBF /* ViewProjmapStereoTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ViewProjmapStereoTests.mm; sourceTree = "<group>"; };
 		64E8921AC4F95F66F86DA9A1 /* ModsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModsView.swift; sourceTree = "<group>"; };
 		6ABEF182CA7CD62EFB8FD467 /* DusklightVisionUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = DusklightVisionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -149,6 +151,7 @@
 				A502B1E1344094F762C1BD2F /* PlayerModel.swift */,
 				A9BE04B67514D54E4C16130B /* PortalImmersiveView.swift */,
 				38E205B1EECEABAA581F868C /* PortalProjectionMath.swift */,
+				523FA2468D8E70E8549E1C70 /* PortalWorldScaleModeToggle.swift */,
 				3B7E7C5475B69ADD4D1B5910 /* SettingsView.swift */,
 				D83DEB7882355F0A319FD3D3 /* SpatialPhotoCapture.swift */,
 				4ACE34280BD0D56C47DC4228 /* StereoScreenView.swift */,
@@ -350,6 +353,7 @@
 				DEA8CE418B2345412A3067DC /* PlayerModel.swift in Sources */,
 				2958924990CB9E7F7D06BBB5 /* PortalImmersiveView.swift in Sources */,
 				9004F9060BBF79E41E849B32 /* PortalProjectionMath.swift in Sources */,
+				044BB9B9ADEF48B5B8BC5354 /* PortalWorldScaleModeToggle.swift in Sources */,
 				8FB7F12DAB3DB56AA145330F /* SettingsView.swift in Sources */,
 				A6F97A164024B1D07E9203A6 /* SpatialPhotoCapture.swift in Sources */,
 				024436CDF1F4FF4E73FD1C29 /* StereoScreenView.swift in Sources */,

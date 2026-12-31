@@ -482,6 +482,10 @@ public final class PlayerModel {
         }
     }
 
+    // TEMP (Kate, 31 Dec 2026): Portal World Scale comparison mode, switched live by the temporary
+    // "Scale: Window / Squash" toggle. Not persisted; starts in Window mode on every launch.
+    public var portalWorldScaleMode: PortalWorldScaleMode = .window
+
     /// 3D Portal zero-parallax glass plane depth in TP game units (80...500 u, default 150 u).
     /// Persisted in UserDefaults so subjects behind this depth sit comfortably behind the portal glass.
     public var portalGlassDepthUnits: Double = 150.0 {

@@ -350,4 +350,57 @@ ProjectedNDC projectPoint(const dusk::vision::EyeMatrices& m, float wx, float wy
     XCTAssertFalse(dusk::vision::is_skybox_no_zwrite());
 }
 
+// TEMP: Squash world-scale mode scales the world about the glass centre in the engine matrices.
+- (void)testPortalSquashScalesWorldAboutGlassCentreAndKeepsGlassZeroDisparity {
+    float baseView[3][4], baseProj[4][4];
+    makeIdentityView(baseView);
+    makeGXPerspective(55.0f, 16.0f / 9.0f, 5.0f, 100000.0f, baseProj);
+    const float glass = 150.0f;
+    const float halfW = 82.76f;
+    const dusk::vision::PortalEyeParams eyeL{-3.26f, 0.0f, glass, halfW, 46.55f, glass};
+    const dusk::vision::PortalEyeParams eyeR{ 3.26f, 0.0f, glass, halfW, 46.55f, glass};
+    dusk::vision::set_stereo_mode(dusk::vision::StereoMode::ImmersivePortal);
+    dusk::vision::set_portal_eye_pair(eyeL, eyeR);
+
+    dusk::vision::set_portal_squash(false, 1.0f);
+    dusk::vision::latch_portal_eye_pair();
+    const auto plainL = dusk::vision::compute_eye_matrices(0, baseView, baseProj);
+
+    const float k = 0.0015f / (1.45f / 150.0f); // Diorama end, about 0.155
+    dusk::vision::set_portal_squash(true, k);
+    // Not latched yet: the latched frame keeps the previous (plain) state.
+    const auto beforeLatch = dusk::vision::compute_eye_matrices(0, baseView, baseProj);
+    XCTAssertEqualWithAccuracy(beforeLatch.viewMtx[0][0], plainL.viewMtx[0][0], 1e-5f);
+    dusk::vision::latch_portal_eye_pair();
+    const auto sqL = dusk::vision::compute_eye_matrices(0, baseView, baseProj);
+    const auto sqR = dusk::vision::compute_eye_matrices(1, baseView, baseProj);
+
+    // Eye stays anchored: zShift = 0.
+    // zShift stays 0: the only Z translation is the squash's own G (k - 1) about the glass,
+    // and the glass plane itself stays at -glass in eye space.
+    XCTAssertEqualWithAccuracy(sqL.viewMtx[2][3], glass * (k - 1.0f), 1e-3f);
+    XCTAssertEqualWithAccuracy(sqL.viewMtx[2][2], k, 1e-5f);
+
+    // A 20 u feature on the glass shrinks by k.
+    const auto a0 = projectPoint(plainL, -10.0f, 0.0f, -glass);
+    const auto b0 = projectPoint(plainL, 10.0f, 0.0f, -glass);
+    const auto a1 = projectPoint(sqL, -10.0f, 0.0f, -glass);
+    const auto b1 = projectPoint(sqL, 10.0f, 0.0f, -glass);
+    XCTAssertEqualWithAccuracy((b1.x - a1.x) / (b0.x - a0.x), k, 1e-3f);
+
+    // Glass stays zero disparity; behind the glass the eyes still differ.
+    const auto gL = projectPoint(sqL, 30.0f, 5.0f, -glass);
+    const auto gR = projectPoint(sqR, 30.0f, 5.0f, -glass);
+    XCTAssertEqualWithAccuracy(gL.x, gR.x, 1e-4f);
+    const auto fL = projectPoint(sqL, 0.0f, 0.0f, -900.0f);
+    const auto fR = projectPoint(sqR, 0.0f, 0.0f, -900.0f);
+    XCTAssertGreaterThan(fR.x - fL.x, 1e-3f);
+
+    dusk::vision::set_portal_squash(false, 1.0f);
+    dusk::vision::latch_portal_eye_pair();
+    const auto restored = dusk::vision::compute_eye_matrices(0, baseView, baseProj);
+    XCTAssertEqualWithAccuracy(restored.viewMtx[0][0], plainL.viewMtx[0][0], 1e-5f);
+    dusk::vision::clear_portal_eye_params();
+}
+
 @end

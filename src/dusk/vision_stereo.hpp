@@ -25,7 +25,7 @@ struct PortalEyeParams {
     float ez;          // eye Z in front of portal glass (> 0)
     float halfW;       // portal half-width
     float halfH;       // portal half-height
-    float refDistance; // reference viewing distance (spawn distance / worldScale)
+    float refDistance; // portal glass depth in TP camera space (game units, default 150 u)
 };
 
 // Configure stereo mode and parameters (thread-safe).
@@ -56,6 +56,11 @@ void set_portal_eye_params(int eye, const PortalEyeParams& params) noexcept;
 void set_portal_eye_pair(const PortalEyeParams& left, const PortalEyeParams& right) noexcept;
 void latch_portal_eye_pair() noexcept;
 void clear_portal_eye_params() noexcept;
+
+// TEMP (Kate, 31 Dec 2026): Squash world-scale mode. When enabled, the portal scales the world
+// uniformly by `scale` about the centre of the glass plane (z = -refDistance), leaving the eye
+// anchored (zShift = 0). Disabled (scale 1) = Window mode / plain Kooima.
+void set_portal_squash(bool enabled, float scale) noexcept;
 
 // Compute per-eye view & projection matrices for eye (0 = left, 1 = right)
 // given Twilight Princess's base camera view (3x4) and perspective projection (4x4).

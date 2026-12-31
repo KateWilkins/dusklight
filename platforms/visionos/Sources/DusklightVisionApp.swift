@@ -632,6 +632,8 @@ private struct PortalActivePlaceholder: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("portal.exit")
                     }
+                    // TEMP: Portal World Scale mode comparison toggle (see PortalWorldScaleModeToggle.swift).
+                    PortalWorldScaleModeToggle(model: model)
                 }
             }
         }

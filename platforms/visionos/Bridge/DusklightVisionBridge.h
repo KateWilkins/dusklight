@@ -64,6 +64,8 @@ void dusk_vision_bridge_set_portal_eye_pair(
     float rEx, float rEy, float rEz, float rHalfW, float rHalfH, float rRefDistance
 );
 void dusk_vision_bridge_clear_portal_eye_params(DuskVisionBridgeRef bridge);
+// TEMP: Squash world-scale mode (enabled != 0 scales the world by `scale` about the glass centre).
+void dusk_vision_bridge_set_portal_squash(DuskVisionBridgeRef bridge, int32_t enabled, float scale);
 
 // Render one frame into the offscreen Left and Right eye Metal textures.
 // Returns true if a new frame was rendered.

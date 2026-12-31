@@ -11,82 +11,129 @@ final class PortalProjectionMathTests: XCTestCase {
         XCTAssertEqual(placement.columns.3.z, -1.2, accuracy: 1e-5)
     }
 
-    func testKooimaPortalEyeAnchorsNeutralZAndScalesBaselineSmoothly() {
+    // MARK: - Portal World Scale modes (Window = option 1, Squash = option 3)
+
+    private func portalSetup() -> (head: simd_float4x4, placement: simd_float4x4, eyeL: simd_float4x4, eyeR: simd_float4x4) {
         var headPose = matrix_identity_float4x4
         headPose.columns.3 = SIMD4<Float>(0, 1.40, 0, 1)
-        let placement = PortalProjectionMath.placementInFront(of: headPose, distance: 1.45, verticalDrop: 0.06)
-
-        var eyeL = matrix_identity_float4x4; eyeL.columns.3 = SIMD4<Float>(-0.032, 0, 0, 1)
-        var eyeR = matrix_identity_float4x4; eyeR.columns.3 = SIMD4<Float>( 0.032, 0, 0, 1)
-
-        // At maxWorldScale (0.015), depthScale = 1.0 and scaleRef = 1.45 / 150.0.
-        let scaleRef: Float = 1.45 / 150.0
-        let kL = PortalProjectionMath.kooimaPortalEye(
-            deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement,
-            portalHalfWidthMeters: 0.80, portalHalfHeightMeters: 0.45,
-            neutralDistanceMeters: 1.45, glassDepthUnits: 150.0, worldScale: 0.015
-        )
-        let kR = PortalProjectionMath.kooimaPortalEye(
-            deviceTransform: headPose, eyeLocal: eyeR, portalPlacement: placement,
-            portalHalfWidthMeters: 0.80, portalHalfHeightMeters: 0.45,
-            neutralDistanceMeters: 1.45, glassDepthUnits: 150.0, worldScale: 0.015
-        )
-
-        XCTAssertEqual(kL.ex, -0.032 / scaleRef, accuracy: 1e-3)
-        XCTAssertEqual(kR.ex,  0.032 / scaleRef, accuracy: 1e-3)
-        XCTAssertEqual(kL.ey,  0.06  / scaleRef, accuracy: 1e-3)
-        // At neutral distance (1.45 m), virtual camera Z shift is exactly 0 (ez == refDistance == 150 u).
-        XCTAssertEqual(kL.ez, 150.0, accuracy: 1e-3)
-        XCTAssertEqual(kR.ez, 150.0, accuracy: 1e-3)
-        XCTAssertEqual(kL.halfWidth, 0.80 / scaleRef, accuracy: 1e-3)
-        XCTAssertEqual(kL.halfHeight, 0.45 / scaleRef, accuracy: 1e-3)
-        XCTAssertEqual(kL.refDistance, 150.0, accuracy: 1e-3)
-    }
-
-    func testKooimaPortalEyeBoundsZShiftAndScalesParallaxWithWorldScale() {
-        var headPose = matrix_identity_float4x4
-        headPose.columns.3 = SIMD4<Float>(0, 1.40, 0, 1)
-        let neutralDist: Float = 1.45
-        let glassDepth: Float = 150.0
-        let placement = PortalProjectionMath.placementInFront(of: headPose, distance: neutralDist, verticalDrop: 0.0)
-
+        let placement = PortalProjectionMath.placementInFront(of: headPose, distance: 1.45, verticalDrop: 0.0)
         var eyeL = matrix_identity_float4x4; eyeL.columns.3 = SIMD4<Float>(-0.0315, 0, 0, 1)
         var eyeR = matrix_identity_float4x4; eyeR.columns.3 = SIMD4<Float>( 0.0315, 0, 0, 1)
+        return (headPose, placement, eyeL, eyeR)
+    }
 
-        // Smaller worldScale reduces eye separation without moving neutral Z.
-        let dioramaL = PortalProjectionMath.kooimaPortalEye(
-            deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement,
+    private func eye(
+        _ setup: (head: simd_float4x4, placement: simd_float4x4, eyeL: simd_float4x4, eyeR: simd_float4x4),
+        right: Bool = false,
+        worldScale: Float,
+        mode: PortalWorldScaleMode
+    ) -> PortalProjectionMath.KooimaPortalEye {
+        PortalProjectionMath.kooimaPortalEye(
+            deviceTransform: setup.head, eyeLocal: right ? setup.eyeR : setup.eyeL, portalPlacement: setup.placement,
             portalHalfWidthMeters: 0.80, portalHalfHeightMeters: 0.45,
-            neutralDistanceMeters: neutralDist, glassDepthUnits: glassDepth, worldScale: 0.003
+            neutralDistanceMeters: 1.45, glassDepthUnits: 150.0, worldScale: worldScale, mode: mode
         )
-        let lifeSizeL = PortalProjectionMath.kooimaPortalEye(
-            deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement,
-            portalHalfWidthMeters: 0.80, portalHalfHeightMeters: 0.45,
-            neutralDistanceMeters: neutralDist, glassDepthUnits: glassDepth, worldScale: 0.015
-        )
-        XCTAssertLessThan(abs(dioramaL.ex), abs(lifeSizeL.ex))
-        XCTAssertEqual(dioramaL.ez, glassDepth, accuracy: 1e-3)
-        XCTAssertEqual(lifeSizeL.ez, glassDepth, accuracy: 1e-3)
+    }
 
-        // Leaning far forward clamps ez to >= 0.55 * glassDepth (never punches through the glass).
-        var leanedIn = headPose
-        leanedIn.columns.3.z = -1.20
-        let closeEye = PortalProjectionMath.kooimaPortalEye(
-            deviceTransform: leanedIn, eyeLocal: eyeR, portalPlacement: placement,
-            portalHalfWidthMeters: 0.80, portalHalfHeightMeters: 0.45,
-            neutralDistanceMeters: neutralDist, glassDepthUnits: glassDepth, worldScale: 0.015
-        )
-        XCTAssertEqual(closeEye.ez, glassDepth * 0.55, accuracy: 1e-3)
+    /// Projects a base-camera-space point exactly as vision_stereo.cpp does for the portal:
+    /// optional squash about the glass centre, eye shift by (ex, ey, ez - ref), Kooima frustum.
+    private func project(
+        _ e: PortalProjectionMath.KooimaPortalEye,
+        _ p: SIMD3<Float>
+    ) -> SIMD2<Float> {
+        var v = p
+        if abs(e.squashScale - 1) > 1e-6 {
+            let k = e.squashScale
+            let g = e.refDistance
+            v = SIMD3<Float>(k * p.x, k * p.y, k * p.z + g * (k - 1))
+        }
+        let zShift = e.ez - e.refDistance
+        let vx = v.x - e.ex
+        let vy = v.y - e.ey
+        let vz = v.z - zShift
+        let cx = (e.ez / e.halfWidth) * vx + (-e.ex / e.halfWidth) * vz
+        let cy = (e.ez / e.halfHeight) * vy + (-e.ey / e.halfHeight) * vz
+        let cw = -vz
+        return SIMD2<Float>(cx / cw, cy / cw)
+    }
 
-        // Leaning far back clamps ez to <= 1.60 * glassDepth.
-        var leanedBack = headPose
-        leanedBack.columns.3.z = 2.50
-        let farEye = PortalProjectionMath.kooimaPortalEye(
-            deviceTransform: leanedBack, eyeLocal: eyeR, portalPlacement: placement,
-            portalHalfWidthMeters: 0.80, portalHalfHeightMeters: 0.45,
-            neutralDistanceMeters: neutralDist, glassDepthUnits: glassDepth, worldScale: 0.015
-        )
-        XCTAssertEqual(farEye.ez, glassDepth * 1.60, accuracy: 1e-3)
+    func testWindowModeDividesEyeAndPortalSizeByWorldScale() {
+        let s = portalSetup()
+        for scale: Float in [0.0015, 0.009, 0.015] {
+            let l = eye(s, worldScale: scale, mode: .window)
+            let r = eye(s, right: true, worldScale: scale, mode: .window)
+            XCTAssertEqual(l.ex, -0.0315 / scale, accuracy: 1e-2)
+            XCTAssertEqual(r.ex,  0.0315 / scale, accuracy: 1e-2)
+            XCTAssertEqual(l.halfWidth, 0.80 / scale, accuracy: 1e-2)
+            XCTAssertEqual(l.halfHeight, 0.45 / scale, accuracy: 1e-2)
+            // Eye at the 1.45 m neutral distance: ez = 1.45 / worldScale.
+            XCTAssertEqual(l.ez, 1.45 / scale, accuracy: 1e-2)
+            XCTAssertEqual(l.refDistance, 150.0, accuracy: 1e-3)
+            XCTAssertEqual(l.squashScale, 1.0, accuracy: 1e-6)
+            XCTAssertNotEqual(l.ex, r.ex, "Left and right eyes must differ")
+        }
+        // Window mode moves the camera: zShift = ez - glass.
+        XCTAssertGreaterThan(eye(s, worldScale: 0.0015, mode: .window).ez - 150.0, 800.0, "Diorama pulls the camera back")
+        XCTAssertLessThan(eye(s, worldScale: 0.015, mode: .window).ez - 150.0, -50.0, "Life-size moves the camera forward")
+    }
+
+    func testSquashModeKeepsEyeAnchoredAndScalesWorldAboutGlass() {
+        let s = portalSetup()
+        let scaleRef: Float = 1.45 / 150.0
+        for scale: Float in [0.0015, 0.009, 0.015] {
+            let l = eye(s, worldScale: scale, mode: .squash)
+            let r = eye(s, right: true, worldScale: scale, mode: .squash)
+            XCTAssertEqual(l.ez, 150.0, accuracy: 1e-3, "zShift stays 0 in Squash mode")
+            XCTAssertEqual(r.ez, 150.0, accuracy: 1e-3)
+            XCTAssertEqual(l.halfWidth, 0.80 / scaleRef, accuracy: 1e-2)
+            XCTAssertEqual(l.ex, -0.0315 / scaleRef, accuracy: 1e-2)
+            XCTAssertEqual(l.squashScale, scale / scaleRef, accuracy: 1e-4)
+            XCTAssertNotEqual(l.ex, r.ex, "Left and right eyes must differ")
+        }
+    }
+
+    func testGlassStaysZeroDisparityInBothModes() {
+        let s = portalSetup()
+        for mode in PortalWorldScaleMode.allCases {
+            for scale: Float in [0.0015, 0.009, 0.015] {
+                let l = eye(s, worldScale: scale, mode: mode)
+                let r = eye(s, right: true, worldScale: scale, mode: mode)
+                for x: Float in [-40, -10, 0, 25, 60] {
+                    let pl = project(l, SIMD3<Float>(x, 12, -150))
+                    let pr = project(r, SIMD3<Float>(x, 12, -150))
+                    XCTAssertEqual(pl.x, pr.x, accuracy: 1e-3, "\(mode) \(scale): glass disparity must be zero")
+                    XCTAssertEqual(pl.y, pr.y, accuracy: 1e-3)
+                }
+                // Something behind the glass still has uncrossed disparity, so the eyes differ.
+                let bl = project(l, SIMD3<Float>(0, 0, -600))
+                let br = project(r, SIMD3<Float>(0, 0, -600))
+                XCTAssertGreaterThan(br.x - bl.x, 1e-3, "\(mode) \(scale): behind-glass disparity")
+            }
+        }
+    }
+
+    func testDioramaEndShrinksApparentSizeToAbout016InBothModes() {
+        let s = portalSetup()
+        let referenceScale: Float = 1.45 / 150.0 // framing scale of the pre-change portal (~9.67 mm/u)
+        for mode in PortalWorldScaleMode.allCases {
+            // Reference: Window mode at the framing scale reproduces the old framing.
+            let refL = eye(s, worldScale: referenceScale, mode: .window)
+            let refR = eye(s, right: true, worldScale: referenceScale, mode: .window)
+            // A 20 u wide feature on the glass.
+            let refWidth = project(refR, SIMD3<Float>(10, 0, -150)).x - project(refL, SIMD3<Float>(-10, 0, -150)).x
+            let dL = eye(s, worldScale: 0.0015, mode: mode)
+            let dR = eye(s, right: true, worldScale: 0.0015, mode: mode)
+            let dioramaWidth = project(dR, SIMD3<Float>(10, 0, -150)).x - project(dL, SIMD3<Float>(-10, 0, -150)).x
+            let ratio = dioramaWidth / refWidth
+            XCTAssertEqual(ratio, 0.0015 / referenceScale, accuracy: 0.01, "\(mode) diorama ratio \(ratio)")
+            XCTAssertLessThan(ratio, 0.17)
+            XCTAssertGreaterThan(ratio, 0.14)
+
+            let bigL = eye(s, worldScale: 0.015, mode: mode)
+            let bigR = eye(s, right: true, worldScale: 0.015, mode: mode)
+            let lifeWidth = project(bigR, SIMD3<Float>(10, 0, -150)).x - project(bigL, SIMD3<Float>(-10, 0, -150)).x
+            XCTAssertGreaterThan(lifeWidth / refWidth, 1.5, "\(mode) life-size end enlarges")
+        }
     }
 
     func testPortalMetalShadersAndPipelinesCompile() throws {

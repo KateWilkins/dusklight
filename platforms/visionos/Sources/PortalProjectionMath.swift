@@ -1,5 +1,23 @@
 import simd
 
+/// TEMP (Kate, 31 Dec 2026): which Portal World Scale maths is used, so the two can be compared
+/// on the headset with the temporary toggle. Remove together with the toggle once decided.
+public enum PortalWorldScaleMode: String, CaseIterable, Sendable {
+    /// Option 1: true window maths; ex, ey, ez and the portal size are divided by worldScale.
+    case window
+    /// Option 3: world scaled about the glass centre; eye stays anchored (zShift = 0).
+    case squash
+
+    public var title: String {
+        switch self {
+        case .window: return "Window"
+        case .squash: return "Squash"
+        }
+    }
+
+    public var other: PortalWorldScaleMode { self == .window ? .squash : .window }
+}
+
 /// Pure math for Kooima head-tracked 3D Portal placement and eye-parameter conversion.
 /// Actual off-axis & Kooima GX projection matrices are computed in C++ (src/dusk/vision_stereo.cpp).
 public enum PortalProjectionMath {
@@ -11,14 +29,17 @@ public enum PortalProjectionMath {
         public let halfWidth: Float
         public let halfHeight: Float
         public let refDistance: Float
+        /// Squash mode only: uniform scale of the world about the glass centre (1 = unchanged).
+        public let squashScale: Float
 
-        public init(ex: Float, ey: Float, ez: Float, halfWidth: Float, halfHeight: Float, refDistance: Float) {
+        public init(ex: Float, ey: Float, ez: Float, halfWidth: Float, halfHeight: Float, refDistance: Float, squashScale: Float = 1.0) {
             self.ex = ex
             self.ey = ey
             self.ez = ez
             self.halfWidth = halfWidth
             self.halfHeight = halfHeight
             self.refDistance = refDistance
+            self.squashScale = squashScale
         }
     }
 
@@ -35,21 +56,29 @@ public enum PortalProjectionMath {
         return SIMD3<Float>(eyeLocalPos.x, eyeLocalPos.y, eyeLocalPos.z)
     }
 
-    /// Maximum world-scale slider value (15 mm/TP unit = full life-size 1.0x stereo depth).
+    /// Maximum world-scale slider value (15 mm/TP unit).
     public static let maxWorldScale: Float = 0.015
 
     /// Computes Kooima off-axis portal eye parameters in Twilight Princess game units.
     ///
-    /// The portal glass sits at `z_base = -glassDepthUnits` in TP camera space (default 150 u, so
-    /// close-up cutscene subjects like Link at 200-280 u sit naturally behind the glass).
+    /// The portal glass sits at `z_base = -glassDepthUnits` in TP camera space (default 150 u).
+    /// `worldScale` is metres per TP game unit (slider 0.0015 = Diorama ... 0.015 = Life-size).
     ///
-    /// At the viewer's neutral distance (`localMeters.z == neutralDistanceMeters`), the virtual camera
-    /// stays anchored at Twilight Princess's real camera Z (`ez == refDistance`, `zShift == 0`) so
-    /// adjusting `worldScale` never shoves the camera forward through Link or backward through walls.
-    /// Physical leaning forward/back (`localMeters.z - neutralDistanceMeters`) applies a bounded Z shift
-    /// while preserving exact zero disparity on the glass (`z_base = -glassDepthUnits` maps to `z_eye = -ez`).
-    /// `worldScale` smoothly scales eye separation and head parallax from 0.10x (Diorama, 0.0015) to
-    /// 1.00x (Life-size, 0.015) without ever diverging past parallel rays at infinity.
+    /// Two TEMP comparison modes (Kate, 31 Dec 2026):
+    ///
+    /// * `.window` (option 1, true window maths): every metre is `1 / worldScale` game units, so
+    ///   `ex`, `ey`, `ez`, `halfWidth` and `halfHeight` are all divided by `worldScale`. The portal
+    ///   spans `portalWidth / worldScale` game units, so the world looks `worldScale / scaleRef`
+    ///   times its current size. The virtual eye sits `ez = eyeDistance / worldScale` from the glass,
+    ///   so `zShift = ez - glass` moves the camera: back for a diorama, forward for life-size.
+    /// * `.squash` (option 3): the eye stays anchored (`ez == glass` at the neutral distance, so
+    ///   `zShift == 0`) and the portal keeps its current framing, but the engine scales the world by
+    ///   `squashScale = worldScale / scaleRef` about the centre of the glass plane (see
+    ///   `compute_eye_matrices`). `scaleRef = neutralDistance / glass` is the framing scale at which
+    ///   the physical portal subtends the same field of view in game units.
+    ///
+    /// In both modes the glass is the zero-disparity plane: a point on the glass projects to
+    /// `x_ndc = x_glass / halfWidth` for both eyes.
     public static func kooimaPortalEye(
         deviceTransform: simd_float4x4,
         eyeLocal: simd_float4x4,
@@ -58,29 +87,45 @@ public enum PortalProjectionMath {
         portalHalfHeightMeters: Float,
         neutralDistanceMeters: Float = 1.45,
         glassDepthUnits: Float = 150.0,
-        worldScale: Float
+        worldScale: Float,
+        mode: PortalWorldScaleMode = .window
     ) -> KooimaPortalEye {
         let glass = max(glassDepthUnits, 10.0)
         let neutralDist = max(neutralDistanceMeters, 0.2)
-        // Natural framing scale where the physical portal subtends the same FOV in game units.
-        let scaleRef = neutralDist / glass
-        let depthScale = min(max(worldScale / maxWorldScale, 0.05), 1.0)
         let localMeters = portalLocalEyePosition(
             deviceTransform: deviceTransform,
             eyeLocal: eyeLocal,
             portalPlacement: portalPlacement
         )
-        let rawDeltaZ = ((localMeters.z - neutralDist) / scaleRef) * depthScale
-        let clampedDeltaZ = min(max(rawDeltaZ, -0.45 * glass), 0.60 * glass)
-        let ez = max(glass + clampedDeltaZ, 10.0)
-        return KooimaPortalEye(
-            ex: (localMeters.x / scaleRef) * depthScale,
-            ey: (localMeters.y / scaleRef) * depthScale,
-            ez: ez,
-            halfWidth: max(portalHalfWidthMeters, 0.05) / scaleRef,
-            halfHeight: max(portalHalfHeightMeters, 0.05) / scaleRef,
-            refDistance: glass
-        )
+        let halfWMeters = max(portalHalfWidthMeters, 0.05)
+        let halfHMeters = max(portalHalfHeightMeters, 0.05)
+
+        switch mode {
+        case .window:
+            let s = max(worldScale, 0.0005)
+            return KooimaPortalEye(
+                ex: localMeters.x / s,
+                ey: localMeters.y / s,
+                ez: max(localMeters.z, 0.05) / s,
+                halfWidth: halfWMeters / s,
+                halfHeight: halfHMeters / s,
+                refDistance: glass,
+                squashScale: 1.0
+            )
+        case .squash:
+            // Framing scale of the current portal: metres per game unit.
+            let scaleRef = neutralDist / glass
+            let k = min(max(worldScale, 0.0005) / scaleRef, 8.0)
+            return KooimaPortalEye(
+                ex: localMeters.x / scaleRef,
+                ey: localMeters.y / scaleRef,
+                ez: glass,
+                halfWidth: halfWMeters / scaleRef,
+                halfHeight: halfHMeters / scaleRef,
+                refDistance: glass,
+                squashScale: k
+            )
+        }
     }
 
     /// Places a portal window directly in front of the user's head pose at a given distance.

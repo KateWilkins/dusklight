@@ -27,6 +27,7 @@ void dusk_vision_stereo_set_portal_eye_pair(
     float lEx, float lEy, float lEz, float lHalfW, float lHalfH, float lRefDistance,
     float rEx, float rEy, float rEz, float rHalfW, float rHalfH, float rRefDistance);
 void dusk_vision_stereo_clear_portal_eyes(void);
+void dusk_vision_stereo_set_portal_squash(int32_t enabled, float scale);
 
 int dusklight_vision_run(const char* isoPath, const char* userDir);
 void dusklight_vision_request_stop(void);
@@ -553,6 +554,9 @@ struct DuskVisionBridge {
     };
     bool hasPortalEye[2] = {false, false};
     PortalEye portalEye[2] = {};
+    // TEMP: Squash world-scale mode for the no-disc placeholder scene.
+    bool portalSquash = false;
+    float portalSquashScale = 1.0f;
 
     bool setupMetal() {
         queue = [device newCommandQueue];
@@ -1108,6 +1112,19 @@ void dusk_vision_bridge_set_portal_eye_pair(
 #endif
 }
 
+void dusk_vision_bridge_set_portal_squash(DuskVisionBridgeRef bridge, int32_t enabled, float scale) {
+    if (!bridge) return;
+    const bool on = enabled != 0 && std::isfinite(scale) && scale > 1e-3f;
+    {
+        std::scoped_lock lock(bridge->mutex);
+        bridge->portalSquash = on;
+        bridge->portalSquashScale = on ? scale : 1.0f;
+    }
+#if defined(DUSK_HAS_NATIVE_ENGINE)
+    dusk_vision_stereo_set_portal_squash(on ? 1 : 0, on ? scale : 1.0f);
+#endif
+}
+
 void dusk_vision_bridge_clear_portal_eye_params(DuskVisionBridgeRef bridge) {
     if (!bridge) return;
     {
@@ -1295,6 +1312,13 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
                 pe[1] = bridge->portalEye[1];
             }
             const float halfIpd = 0.032f * (0.5f + bridge->stereoDepth.load(std::memory_order_acquire));
+            bool squash = false;
+            float squashScale = 1.0f;
+            {
+                std::scoped_lock lock(bridge->mutex);
+                squash = bridge->portalSquash;
+                squashScale = bridge->portalSquashScale;
+            }
             for (int eye = 0; eye < 2; ++eye) {
                 if (hasCustom[eye]) {
                     // Fallback Metal scene is in metres (~1/100 TP units), standard Metal [0,1] depth.
@@ -1307,6 +1331,18 @@ bool dusk_vision_bridge_render_frame(DuskVisionBridgeRef bridge, double timeSeco
                         -0.05f - pe[eye].ey * mScale,
                         -(ez - pe[eye].refDistance) * mScale
                     );
+                    if (squash && std::abs(squashScale - 1.0f) > 1e-6f) {
+                        // TEMP Squash mode, same maths as vision_stereo.cpp: scale the scene by k
+                        // about the glass centre (0, 0, -refDistance * mScale), then apply the eye shift.
+                        const float k = squashScale;
+                        simd_float4x4 squashMtx = matrix_identity_float4x4;
+                        squashMtx.columns[0].x = k;
+                        squashMtx.columns[1].y = k;
+                        squashMtx.columns[2].z = k;
+                        squashMtx.columns[3].z = pe[eye].refDistance * mScale * (k - 1.0f);
+                        // Eye shift must come after the squash, so the eye offset is not scaled.
+                        view = simd_mul(view, squashMtx);
+                    }
                     simd_float4x4 proj{};
                     proj.columns[0] = simd_make_float4(ez / hw, 0, 0, 0);
                     proj.columns[1] = simd_make_float4(0, ez / hh, 0, 0);
