@@ -471,19 +471,11 @@ final class PortalShellRenderer {
                 portalPlacement: portalPlacement,
                 portalHalfWidthMeters: halfW,
                 portalHalfHeightMeters: halfH,
-                neutralDistanceMeters: targetDistance,
                 glassDepthUnits: glassDepthUnits,
-                worldScale: worldScale,
-                mode: model.portalWorldScaleMode
+                worldScale: worldScale
             )
             kooimaEyes.append(kooima)
         }
-        // TEMP: Squash mode scales the world in the engine (and the no-disc placeholder scene).
-        let squashMode = model.portalWorldScaleMode == .squash
-        nativeGuest?.setPortalSquash(
-            enabled: squashMode,
-            scale: squashMode ? (kooimaEyes.first?.squashScale ?? 1) : 1
-        )
         if kooimaEyes.count >= 2 {
             nativeGuest?.setPortalEyePair(left: kooimaEyes[0], right: kooimaEyes[1])
         } else if let only = kooimaEyes.first {

@@ -150,12 +150,12 @@ final class NativeBridgeStereoTests: XCTestCase {
         let kL = PortalProjectionMath.kooimaPortalEye(
             deviceTransform: headPose, eyeLocal: eyeL, portalPlacement: placement,
             portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
-            neutralDistanceMeters: 1.45, glassDepthUnits: 150.0, worldScale: 0.015
+            glassDepthUnits: 150.0, worldScale: 0.015
         )
         let kR = PortalProjectionMath.kooimaPortalEye(
             deviceTransform: headPose, eyeLocal: eyeR, portalPlacement: placement,
             portalHalfWidthMeters: 0.64, portalHalfHeightMeters: 0.36,
-            neutralDistanceMeters: 1.45, glassDepthUnits: 150.0, worldScale: 0.015
+            glassDepthUnits: 150.0, worldScale: 0.015
         )
 
         guest.setPortalEyePair(left: kL, right: kR)

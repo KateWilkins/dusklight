@@ -57,11 +57,6 @@ void set_portal_eye_pair(const PortalEyeParams& left, const PortalEyeParams& rig
 void latch_portal_eye_pair() noexcept;
 void clear_portal_eye_params() noexcept;
 
-// TEMP (Kate, 31 Dec 2026): Squash world-scale mode. When enabled, the portal scales the world
-// uniformly by `scale` about the centre of the glass plane (z = -refDistance), leaving the eye
-// anchored (zShift = 0). Disabled (scale 1) = Window mode / plain Kooima.
-void set_portal_squash(bool enabled, float scale) noexcept;
-
 // Compute per-eye view & projection matrices for eye (0 = left, 1 = right)
 // given Twilight Princess's base camera view (3x4) and perspective projection (4x4).
 EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const float baseProj[4][4]) noexcept;

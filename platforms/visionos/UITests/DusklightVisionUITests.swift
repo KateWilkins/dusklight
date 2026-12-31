@@ -229,35 +229,4 @@ final class DusklightVisionUITests: XCTestCase {
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 10))
     }
-
-    /// TEMP: the temporary Portal World Scale mode toggle appears in 3D Portal and switches modes.
-    func testPortalWorldScaleModeToggleSwitchesModes() {
-        let settingsBtn = app.buttons["inwindow.mode.settings"]
-        XCTAssertTrue(settingsBtn.waitForExistence(timeout: 15))
-        settingsBtn.tap()
-        let picker = app.segmentedControls["settings.renderMode"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), "render mode picker")
-        picker.buttons["3D Portal"].tap()
-        waitState("mode immersivePortal")
-        app.buttons["settings.done"].tap()
-
-        let toggle = app.segmentedControls["portal.scaleMode"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 15), "temporary scale-mode toggle is visible in 3D Portal")
-        let label = app.staticTexts["portal.scaleMode.label"]
-        XCTAssertTrue(label.waitForExistence(timeout: 5))
-        XCTAssertTrue(label.label.hasPrefix("Window:"), "starts in Window mode, got: \(label.label)")
-
-        toggle.buttons["Scale: Squash"].tap()
-        let squash = NSPredicate(format: "label BEGINSWITH 'Squash:'")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: squash, object: label)], timeout: 5), .completed,
-                       "toggle switches to Squash, got: \(label.label)")
-
-        toggle.buttons["Scale: Window"].tap()
-        let window = NSPredicate(format: "label BEGINSWITH 'Window:'")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: window, object: label)], timeout: 5), .completed,
-                       "toggle switches back to Window, got: \(label.label)")
-
-        let exit = app.buttons["portal.exit"]
-        if exit.waitForExistence(timeout: 5) { exit.tap() }
-    }
 }

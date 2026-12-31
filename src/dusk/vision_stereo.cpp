@@ -21,11 +21,6 @@ PortalEyeParams g_portalEye[2] = {};
 bool g_hasLatchedPortalEye[2] = {false, false};
 PortalEyeParams g_latchedPortalEye[2] = {};
 bool g_portalPairLatched = false;
-// TEMP: Squash world-scale mode (latched with the eye pair so both eyes agree).
-bool g_portalSquash = false;
-float g_portalSquashScale = 1.0f;
-bool g_latchedPortalSquash = false;
-float g_latchedPortalSquashScale = 1.0f;
 
 std::mutex g_callbackMutex;
 EyeCallback g_onBeginEye = nullptr;
@@ -177,16 +172,8 @@ void set_portal_eye_pair(const PortalEyeParams& left, const PortalEyeParams& rig
     g_hasPortalEye[1] = true;
 }
 
-void set_portal_squash(bool enabled, float scale) noexcept {
-    std::scoped_lock lock(g_portalMutex);
-    g_portalSquash = enabled && std::isfinite(scale) && scale > 1e-3f;
-    g_portalSquashScale = g_portalSquash ? scale : 1.0f;
-}
-
 void latch_portal_eye_pair() noexcept {
     std::scoped_lock lock(g_portalMutex);
-    g_latchedPortalSquash = g_portalSquash;
-    g_latchedPortalSquashScale = g_portalSquashScale;
     g_latchedPortalEye[0] = g_portalEye[0];
     g_latchedPortalEye[1] = g_portalEye[1];
     g_hasLatchedPortalEye[0] = g_hasPortalEye[0];
@@ -201,10 +188,6 @@ void clear_portal_eye_params() noexcept {
     g_hasLatchedPortalEye[0] = false;
     g_hasLatchedPortalEye[1] = false;
     g_portalPairLatched = false;
-    g_portalSquash = false;
-    g_portalSquashScale = 1.0f;
-    g_latchedPortalSquash = false;
-    g_latchedPortalSquashScale = 1.0f;
 }
 
 EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const float baseProj[4][4]) noexcept {
@@ -236,41 +219,19 @@ EyeMatrices compute_eye_matrices(int eye, const float baseView[3][4], const floa
                 }
             }
         }
-        bool squash = false;
-        float squashScale = 1.0f;
-        if (hasPortal) {
-            std::scoped_lock lock(g_portalMutex);
-            squash = g_portalPairLatched ? g_latchedPortalSquash : g_portalSquash;
-            squashScale = g_portalPairLatched ? g_latchedPortalSquashScale : g_portalSquashScale;
-        }
         if (hasPortal) {
             const float halfW = std::max(p.halfW, 1.0f);
             const float halfH = std::max(p.halfH, 1.0f);
             const float ez = std::max(p.ez, kMinPortalEyeZUnits);
 
             // Keep the portal glass at its reference distance (default 150 u) instead of
-            // collapsing it onto TP's near plane. Head lean still shifts Z by ez - refDistance.
+            // collapsing it onto TP's near plane. World scale and head lean move the eye by ez - refDistance.
             // GX near clip stays at TP's original near plane so close tunnel walls are not sliced.
             const float effectiveRefDist = std::max(p.refDistance, kMinPortalRefDistanceUnits);
             const float zShift = ez - effectiveRefDist;
-            if (squash && std::abs(squashScale - 1.0f) > 1e-6f) {
-                // TEMP Squash mode: scale the world uniformly by k about the glass centre
-                // (0, 0, -G) in TP base camera space, where G = effectiveRefDist:
-                //   x' = k x,  y' = k y,  z' = k z + G (k - 1)
-                // Points on the glass plane stay on it and move toward its centre by k, so the
-                // glass stays the zero-disparity plane and the eye stays anchored (zShift = 0).
-                const float k = squashScale;
-                const float glassZ = effectiveRefDist;
-                for (int c = 0; c < 4; ++c) {
-                    out.viewMtx[0][c] = k * baseView[0][c];
-                    out.viewMtx[1][c] = k * baseView[1][c];
-                    out.viewMtx[2][c] = k * baseView[2][c];
-                }
-                out.viewMtx[2][3] += glassZ * (k - 1.0f);
-            }
-            out.viewMtx[0][3] = out.viewMtx[0][3] - p.ex;
-            out.viewMtx[1][3] = out.viewMtx[1][3] - p.ey;
-            out.viewMtx[2][3] = out.viewMtx[2][3] - zShift;
+            out.viewMtx[0][3] = baseView[0][3] - p.ex;
+            out.viewMtx[1][3] = baseView[1][3] - p.ey;
+            out.viewMtx[2][3] = baseView[2][3] - zShift;
 
             const float portalFar = std::max(ez + 10.0f, farDist + std::max(0.0f, zShift));
             std::memset(out.projMtx, 0, sizeof(out.projMtx));
@@ -556,10 +517,6 @@ void dusk_vision_stereo_set_portal_eye_pair(
     dusk::vision::set_portal_eye_pair(
         dusk::vision::PortalEyeParams{lEx, lEy, lEz, lHalfW, lHalfH, lRefDistance},
         dusk::vision::PortalEyeParams{rEx, rEy, rEz, rHalfW, rHalfH, rRefDistance});
-}
-
-void dusk_vision_stereo_set_portal_squash(int32_t enabled, float scale) {
-    dusk::vision::set_portal_squash(enabled != 0, scale);
 }
 
 void dusk_vision_stereo_clear_portal_eyes(void) {

@@ -295,12 +295,6 @@ public final class NativeDusklightGuest: DusklightEngineGuest {
         )
     }
 
-    /// TEMP: Squash world-scale mode. `scale` is the uniform world scale about the glass centre.
-    public func setPortalSquash(enabled: Bool, scale: Float) {
-        guard let bridge else { return }
-        dusk_vision_bridge_set_portal_squash(bridge, enabled ? 1 : 0, scale)
-    }
-
     public func clearPortalEyeParams() {
         guard let bridge else { return }
         dusk_vision_bridge_clear_portal_eye_params(bridge)
